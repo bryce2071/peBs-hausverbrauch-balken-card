@@ -1,5 +1,5 @@
 /*
- * Hausverbrauch-Balken-Karte für Home Assistant  –  v1.2.1
+ * Hausverbrauch-Balken-Karte für Home Assistant  –  v1.4.0
  * Zeigt den gesamten Stromverbrauch des Hauses als Säulen: je Tag (14 Tage, 1 Monat) oder je Monat
  * (3, 6, 12 Monate) – umschaltbar oben rechts, die Auswahl wird gemerkt. Jede Säule ist nach Herkunft
  * aufgeteilt: Netz (unten), PV, Akku. Der laufende Tag bzw. Monat ist heller. Ein Tipp auf eine Säule
@@ -10,11 +10,22 @@
  * der Rest), PV = was übrig bleibt – wie bei „Hausverbrauch heute“. Ohne plus/minus nimmt die Karte die
  * Energie-Einstellungen: Netzbezug − Einspeisung + Solar + Akku-Entladung − Akku-Ladung.
  * Zählersprünge (negativ oder mehr als 500 kWh am Tag bzw. 50 kWh je Stunde) gelten als Fehler und zählen nicht.
+ * Datenlücken: Tage ohne Werte oder mit unter 1 kWh (die Zähler standen still) zeigt die Karte als Lücke. Holen die
+ * Zähler danach alles auf einmal nach, wird dieser Nachholwert gleichmäßig auf die Lücke verteilt (≈ geschätzt).
+ * Einzelne Ausreißer (über dem Vierfachen des Medians) bestimmen die Achse nicht: Ihre Säule wird gekürzt gezeichnet
+ * und trägt ihren Wert.
  * Der heutige Tag kommt aus den Stundenwerten plus den 5-Minuten-Werten der laufenden Stunde.
  *
  * Geräte ausklammern: Für jedes Gerät unter „geraete“ gibt es oben einen Schalter „ohne …“. Ist er an, zählt
  * sein Verbrauch nicht mit. Es bekommt dabei den Strommix des Hauses in derselben Stunde (Tagesansicht) bzw.
  * am selben Tag (Monatsansicht, deshalb dort „≈“). Die Schalter merkt sich jedes Gerät.
+ *
+ * Vorjahr: Der Schalter „Vorjahr“ zeigt links neben jeder Säule grau den Verbrauch im gleichen Zeitraum ein Jahr
+ * früher – derselbe Kalendertag bzw. Monat. Beim laufenden Tag bzw. Monat zählt das Vorjahr nur bis zur gleichen
+ * Uhrzeit (Stundenwerte, die angebrochene Stunde anteilig), damit der Vergleich fair ist; den ganzen Vorjahrestag
+ * bzw. -monat zeigt der Tooltip. Ausgeklammerte Geräte fehlen auch im Vorjahr; der 29. Februar hat keinen
+ * Vorjahrestag. Die Tabelle unter „Werte“ zeigt dann Summe, Vorjahr und Änderung. Auch diesen Schalter merkt sich
+ * jedes Gerät.
  *
  * type: custom:hausverbrauch-balken-card
  * title: Hausverbrauch                  # optional, Überschrift
@@ -28,8 +39,9 @@
  * netz: [sensor.netzbezug]              # optional, Netzbezug für die Aufteilung (ohne: eine Farbe)
  * akku: [sensor.akku_entladung]         # optional, Akku-Entladung für die Aufteilung
  * split: true                           # optional, false = nicht aufteilen
- * colors: { netz: "#488fc2", pv: "#ff9800", akku: "#4db6ac" }   # optional
+ * colors: { netz: "#488fc2", pv: "#ff9800", akku: "#4db6ac" }   # optional, auch vorjahr: "#c8c8c8"
  * color: "#6250d6"                      # optional, Säulenfarbe ohne Aufteilung
+ * vorjahr: true                         # optional, false = kein Schalter „Vorjahr“
  * geraete:                              # optional, Geräte zum Ausklammern (Schalter „ohne …“)
  *   - name: Auto laden
  *     entity: sensor.wallbox_energie    # ein Zähler oder eine Liste
@@ -41,7 +53,7 @@
 (() => {
   const TAG = "hausverbrauch-balken-card";
   const EDITOR_TAG = `${TAG}-editor`;
-  const VERSION = "1.2.1";
+  const VERSION = "1.4.0";
   if (customElements.get(TAG)) return;
 
   const DEFAULT_RANGE = "14d";
@@ -50,8 +62,12 @@
   const STEP_MS = 5 * 60 * 1000; // Home Assistant schreibt alle 5 Minuten Statistiken
   const STORE_KEY = `${TAG}:range`;
   const STORE_OFF = `${TAG}:ohne`;
+  const STORE_VJ = `${TAG}:vorjahr`;
   const LIMIT = { day: 500, hour: 50, "5minute": 50 }; // kWh je Zähler und Abschnitt – mehr gilt als Zählerfehler
   const PAD_TOP = 24; // Platz über der höchsten Säule für ihren Wert
+  const GAP_KWH = 1; // Tage mit weniger Hausverbrauch gelten als Datenlücke (Zähler standen still)
+  const LOOKBACK = 62; // Tage Vorlauf, um den Anfang einer Datenlücke zu finden
+  const OUTLIER = 4; // Werte über dem Vierfachen des Medians bestimmen die Achse nicht
   const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
   const MONTHS_LONG = [
     "Januar", "Februar", "März", "April", "Mai", "Juni",
@@ -76,9 +92,13 @@
       --hvb-netz: var(--hausverbrauch-netz-color, #488fc2);
       --hvb-pv: var(--hausverbrauch-pv-color, #ff9800);
       --hvb-akku: var(--hausverbrauch-akku-color, #4db6ac);
+      --hvb-vj: var(--hausverbrauch-vorjahr-color, #c8c8c8);
       --gutter: 34px;
     }
-    :host([dark]) { --hvb-bar: var(--hausverbrauch-balken-color, #9085e9); }
+    :host([dark]) {
+      --hvb-bar: var(--hausverbrauch-balken-color, #9085e9);
+      --hvb-vj: var(--hausverbrauch-vorjahr-color, #686868);
+    }
     [hidden] { display: none !important; }
     ha-card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
     .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 12px; padding: 16px 16px 2px; }
@@ -151,9 +171,27 @@
     .netz { background: var(--hvb-netz); }
     .pv { background: var(--hvb-pv); }
     .akku { background: var(--hvb-akku); }
+    .vj { background: var(--hvb-vj); }
+    .haus { background: var(--hvb-bar); }
     .slot.cur .bar { opacity: 0.5; }
     .slot.on .bar { filter: brightness(1.15) saturate(1.1); }
     .slot.cur.on .bar { opacity: 0.7; }
+    .vbar {
+      display: none; position: absolute; bottom: 0; right: calc(50% + 1px);
+      width: min(14px, calc(50% - 2px)); height: 0; border-radius: 4px 4px 0 0;
+      background: var(--hvb-vj); transition: height 0.5s ease; overflow: hidden;
+    }
+    .chart.pair .vbar { display: block; }
+    .chart.pair .bar { left: calc(50% + 1px); transform: none; width: min(14px, calc(50% - 2px)); }
+    .bar.clip::after, .vbar.clip::after {
+      content: ""; position: absolute; left: -1px; right: -1px; top: 8px; height: 3px;
+      background: var(--card-background-color, var(--ha-card-background, #fff)); transform: skewY(-14deg);
+    }
+    .bar.est::before, .vbar.est::before {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--card-background-color, #fff) 55%, transparent) 0 2px, transparent 2px 6px);
+    }
+    .sw.est { background: repeating-linear-gradient(135deg, var(--hvb-vj) 0 2px, transparent 2px 4px); }
     .lbl {
       position: absolute; left: 50%; transform: translateX(-50%); pointer-events: none; padding: 0 2px; border-radius: 3px;
       background: var(--card-background-color, var(--ha-card-background, #fff));
@@ -179,6 +217,9 @@
     .tp .tk { color: var(--primary-text-color); text-align: right; }
     .tp .tq { text-align: right; }
     .tx { margin-top: 3px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; white-space: pre-line; }
+    .ty { margin-top: 4px; font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; }
+    .tyl { display: flex; align-items: center; gap: 8px; color: var(--primary-text-color); }
+    .tyd { padding-left: 18px; color: var(--secondary-text-color); line-height: 16px; white-space: pre-line; }
     .xaxis {
       display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr));
       margin: 5px 0 0 var(--gutter); min-height: 28px;
@@ -280,10 +321,11 @@
           const s = toMs(r.start);
           let e = acc.get(s);
           if (!e) {
-            e = { p: 0, m: 0, n: 0, a: 0, has: false };
+            e = { p: 0, m: 0, n: 0, a: 0, rp: 0, rm: 0, rn: 0, ra: 0, has: false };
             acc.set(s, e);
           }
           e[key] += c >= 0 && c <= limit ? c : 0;
+          if (c >= 0) e[`r${key}`] += c; // ohne Obergrenze – für Nachholwerte nach einer Datenlücke
           if (key === "p") e.has = true;
         }),
       );
@@ -309,7 +351,11 @@
       const haus = Math.max(0, e.p - e.m);
       const netz = Math.min(e.n, haus);
       const akku = Math.max(0, Math.min(e.a, haus - netz));
-      out.set(s, { haus, netz, akku, pv: Math.max(0, haus - netz - akku), dev: e.dev || {} });
+      const rh = Math.max(0, e.rp - e.rm);
+      const rn = Math.min(e.rn, rh);
+      const ra = Math.max(0, Math.min(e.ra, rh - rn));
+      const raw = { haus: rh, netz: rn, akku: ra, pv: Math.max(0, rh - rn - ra) };
+      out.set(s, { haus, netz, akku, pv: Math.max(0, haus - netz - akku), dev: e.dev || {}, raw });
     });
     return out;
   };
@@ -325,6 +371,74 @@
     a
       ? { haus: a.haus + b.haus, netz: a.netz + b.netz, pv: a.pv + b.pv, akku: a.akku + b.akku, ohne: (a.ohne || 0) + (b.ohne || 0) }
       : { haus: b.haus, netz: b.netz, pv: b.pv, akku: b.akku, ohne: b.ohne || 0 };
+  const scaleUsage = (u, f) => ({ haus: u.haus * f, netz: u.netz * f, pv: u.pv * f, akku: u.akku * f, ohne: (u.ohne || 0) * f });
+  // Derselbe Kalendertag ein Jahr früher – den 29. Februar gibt es im Vorjahr nicht
+  const yearBack = (d) => {
+    const x = new Date(d.getFullYear() - 1, d.getMonth(), d.getDate());
+    return x.getMonth() === d.getMonth() ? x : null;
+  };
+  // Datenlücken: Tage ohne Werte oder mit (fast) keinem Verbrauch – die Zähler standen still. Holen die Zähler danach
+  // alles auf einmal nach, wird der Nachholwert gleichmäßig auf die Lücke und den Nachholtag verteilt (geschätzt);
+  // ohne erkennbaren Nachholwert bleiben die Tage leer. Ergebnis: Lückentage (Set) und geschätzte Tage (Map → Zeitraum).
+  const repairGaps = (days, start, to) => {
+    const gaps = new Set();
+    const est = new Map();
+    const keys = [];
+    for (let d = new Date(start); d < to; d = addDays(d, 1)) keys.push(ymd(d));
+    const ok = keys
+      .map((k) => days.get(k))
+      .filter((u) => u && u.haus >= GAP_KWH)
+      .map((u) => u.haus)
+      .sort((a, b) => a - b);
+    const typical = ok.length >= 5 ? ok[Math.floor(ok.length / 2)] : null;
+    const empty = (list) => {
+      list.forEach((g) => {
+        days.delete(g);
+        gaps.add(g);
+      });
+    };
+    let run = [];
+    let seen = false; // gab es vor der Lücke schon einen normalen Tag?
+    keys.forEach((k) => {
+      const u = days.get(k);
+      if (!u || u.haus < GAP_KWH) {
+        run.push(k);
+        return;
+      }
+      if (run.length) {
+        const r = u.raw || u;
+        const n = run.length + 1;
+        if (seen && typical && r.haus > 1.5 * typical && r.haus / n <= 3 * typical) {
+          const span = { from: run[0], to: k };
+          const devOf = (g) => (days.get(g) || {}).dev || {};
+          // Geräte, die in der Lücke ebenfalls standen, holen am Nachholtag mit nach – auch sie werden verteilt
+          const names = new Set([...run.flatMap((g) => Object.keys(devOf(g))), ...Object.keys(u.dev || {})]);
+          const frozen = new Set([...names].filter((name) => run.reduce((a, g) => a + (devOf(g)[name] || 0), 0) < 0.1));
+          [...run, k].forEach((g) => {
+            const own = devOf(g);
+            const dev = {};
+            names.forEach((name) => {
+              dev[name] = frozen.has(name) ? ((u.dev || {})[name] || 0) / n : own[name] || 0;
+            });
+            days.set(g, { haus: r.haus / n, netz: r.netz / n, pv: r.pv / n, akku: r.akku / n, dev, est: span });
+            est.set(g, span);
+          });
+        } else {
+          empty(run);
+        }
+        run = [];
+      }
+      seen = true;
+    });
+    empty(run);
+    return { gaps, est };
+  };
+  // „08.11.–23.11.2025“ aus zwei Tagesschlüsseln
+  const spanText = (s) => {
+    const [y1, m1, d1] = s.from.split("-");
+    const [y2, m2, d2] = s.to.split("-");
+    return `${d1}.${m1}.${y1 === y2 ? "" : y1}–${d2}.${m2}.${y2}`;
+  };
   // Prozente, die zusammen 100 ergeben (größter Rest bekommt die Rundungsdifferenz)
   const percents = (values) => {
     const total = values.reduce((a, v) => a + v, 0);
@@ -434,25 +548,23 @@
         split: cfg.split !== false,
         color: typeof cfg.color === "string" && cfg.color.trim() ? cfg.color.trim() : null,
         geraete,
+        vorjahr: cfg.vorjahr !== false,
       };
       if (this._config.color) this.style.setProperty("--hausverbrauch-balken-color", this._config.color);
       else this.style.removeProperty("--hausverbrauch-balken-color");
-      PARTS.forEach(([k]) => {
+      [...PARTS.map(([k]) => k), "vorjahr"].forEach((k) => {
         const v = typeof colors[k] === "string" ? colors[k].trim() : "";
         if (v) this.style.setProperty(`--hausverbrauch-${k}-color`, v);
         else this.style.removeProperty(`--hausverbrauch-${k}-color`);
       });
       this._range = this._storedRange() || range;
       this._off = this._storedOff();
+      this._vj = this._config.vorjahr && this._storedVj();
       this._built = false;
       this._active = -1;
-      this._past = null;
-      this._pastKey = null;
-      this._pastFrom = Infinity;
+      this._store = { cur: null, prev: null };
+      this._prevDay = null;
       this._sources = null;
-      this._hours = null;
-      this._hoursKey = null;
-      this._hoursFrom = Infinity;
       this._data = null;
       this._loadedAt = 0;
       if (this._hass) {
@@ -529,6 +641,20 @@
       }
     }
 
+    // Vorjahr an oder aus
+    _storedVj() {
+      try {
+        return window.localStorage.getItem(STORE_VJ) === "1";
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // Vorjahres-Säulen sichtbar: geladen und eingeschaltet
+    _pair() {
+      return !!(this._data && this._data.vj && this._vj);
+    }
+
     _isStale() {
       return !this._loadedAt || Date.now() - this._loadedAt > 2 * 60 * 1000;
     }
@@ -590,6 +716,38 @@
       });
     }
 
+    // Ganze Tage [from, to) als Map „JJJJ-MM-TT“ → Verbrauch, auf Wunsch mit den Stundenwerten je Tag. Gemerkt,
+    // bis sich das Ende oder die Zähler ändern; ein kürzerer Zeitraum nutzt dieselben Daten.
+    async _days(slot, from, to, ids, src, devs, hourly, idKey) {
+      const key = `${to.getTime()}|${idKey}`;
+      let c = this._store[slot];
+      if (!c || c.key !== key || c.from > from.getTime()) {
+        // mit Vorlauf, damit der Anfang einer Datenlücke vor dem Zeitraum erkennbar ist
+        const start = addDays(from, -LOOKBACK);
+        const res = (await this._stats(start, to, ids, "day")) || {};
+        const days = new Map();
+        usage(res, src, "day", devs).forEach((v, s) => {
+          if (s < to.getTime()) days.set(ymd(new Date(s)), v);
+        });
+        const { gaps, est } = repairGaps(days, start, to);
+        c = { key, from: from.getTime(), days, gaps, est, hours: null, hoursFrom: Infinity };
+        this._store[slot] = c;
+      }
+      if (hourly && c.hoursFrom > from.getTime()) {
+        const res = (await this._stats(from, to, ids, "hour")) || {};
+        const byDay = new Map();
+        usage(res, src, "hour", devs).forEach((v, s) => {
+          if (s >= to.getTime()) return;
+          const k = ymd(new Date(s));
+          if (!byDay.has(k)) byDay.set(k, []);
+          byDay.get(k).push(v);
+        });
+        c.hours = byDay;
+        c.hoursFrom = from.getTime();
+      }
+      return c;
+    }
+
     // Ohne plus/minus: Netz, Solar und Akku aus den Energie-Einstellungen
     async _sourcesFor() {
       const cfg = this._config;
@@ -637,34 +795,11 @@
       const today = startOfDay(now);
       const from = range.unit === "day" ? addDays(today, 1 - range.n) : addMonths(today, 1 - range.n);
 
-      // Ganze Tage vor heute: einmal am Tag laden – kürzere Zeiträume nutzen dieselben Daten
-      const key = [today.getTime(), src.plus, src.minus, src.netz, src.akku, ids].map(String).join("|");
-      if (this._pastKey !== key || this._pastFrom > from.getTime()) {
-        const res = (await this._stats(from, today, ids, "day")) || {};
-        const past = new Map();
-        usage(res, src, "day", devs).forEach((v, s) => {
-          if (s < today.getTime()) past.set(ymd(new Date(s)), v);
-        });
-        this._past = past;
-        this._pastKey = key;
-        this._pastFrom = from.getTime();
-      }
-
-      // Tagesansicht mit ausgeklammerten Geräten: Stundenwerte, damit das Gerät den Strommix seiner Stunde bekommt
+      // Ganze Tage vor heute: einmal am Tag laden – kürzere Zeiträume nutzen dieselben Daten. Tagesansicht mit
+      // ausgeklammerten Geräten: dazu Stundenwerte, damit das Gerät den Strommix seiner Stunde bekommt
+      const idKey = [src.plus, src.minus, src.netz, src.akku, ids].map(String).join("|");
       const hourly = range.unit === "day" && off.length > 0;
-      if (hourly && (this._hoursKey !== key || this._hoursFrom > from.getTime())) {
-        const res = (await this._stats(from, today, ids, "hour")) || {};
-        const byDay = new Map();
-        usage(res, src, "hour", devs).forEach((v, s) => {
-          if (s >= today.getTime()) return;
-          const k = ymd(new Date(s));
-          if (!byDay.has(k)) byDay.set(k, []);
-          byDay.get(k).push(v);
-        });
-        this._hours = byDay;
-        this._hoursKey = key;
-        this._hoursFrom = from.getTime();
-      }
+      const cur = await this._days("cur", from, today, ids, src, devs, hourly, idKey);
 
       // Heute: volle Stunden aus der Langzeitstatistik, dazu die laufende Stunde aus der 5-Minuten-Statistik
       const todayHours = (await this._stats(today, now, ids, "hour")) || {};
@@ -680,11 +815,13 @@
       const cutoff = new Date(Math.min(lastEnd(recent, covered), now.getTime()));
 
       // Ein Tag aus der Vergangenheit: stundengenau, wenn Stundenwerte da sind, sonst mit dem Mix des ganzen Tages
-      const pastDay = (k) => {
-        const day = this._past.get(k);
+      const pastDay = (k, store = cur) => {
+        const day = store.days.get(k);
         if (!day) return null;
+        // nach einer Datenlücke verteilt: geschätzt, auch in der Stundenansicht
+        if (day.est) return { ...without(day, off), approx: true, est: day.est };
         if (!off.length) return { ...without(day, off), approx: false };
-        const hours = hourly && this._hours ? this._hours.get(k) : null;
+        const hours = hourly && store.hours ? store.hours.get(k) : null;
         if (hours && hours.length) {
           let u = null;
           hours.forEach((h) => {
@@ -695,25 +832,41 @@
         const u = without(day, off);
         return { ...u, approx: u.ohne > 0 };
       };
-      const bar = (date, u, current) => ({
+      const bar = (date, u, current, note = {}) => ({
         date,
         current,
         value: u ? u.haus : null,
         parts: split && u ? { netz: u.netz, pv: u.pv, akku: u.akku } : null,
         ohne: u ? u.ohne || 0 : 0,
         approx: !!(u && u.approx),
+        est: (u && u.est) || null,
+        gap: !!note.gap,
+        estDays: note.estDays || 0,
+        gapDays: note.gapDays || 0,
       });
+      // je Monat: wie viele Tage geschätzt bzw. ohne Daten sind (auf Wunsch nur bis einschließlich „until“)
+      const monthNote = (store, month, until) => {
+        const note = { estDays: 0, gapDays: 0 };
+        const counts = (k) => k.slice(0, 7) === month && (!until || k <= until);
+        store.est.forEach((_, k) => {
+          if (counts(k)) note.estDays += 1;
+        });
+        store.gaps.forEach((k) => {
+          if (counts(k)) note.gapDays += 1;
+        });
+        return note;
+      };
       const bars = [];
       if (range.unit === "day") {
         for (let i = 0; i < range.n; i += 1) {
           const d = addDays(from, i);
           const k = ymd(d);
           const current = k === ymd(today);
-          bars.push(bar(d, current ? todayUse : pastDay(k), current));
+          bars.push(bar(d, current ? todayUse : pastDay(k), current, { gap: !current && cur.gaps.has(k) }));
         }
       } else {
         const sums = new Map();
-        this._past.forEach((v, day) => {
+        cur.days.forEach((v, day) => {
           const m = day.slice(0, 7);
           const u = pastDay(day);
           const prev = sums.get(m);
@@ -725,10 +878,88 @@
           const current = k === ym(today);
           let u = sums.get(k) || null;
           if (current && todayUse) u = { ...addUsage(u, todayUse), approx: !!(u && u.approx) };
-          bars.push(bar(d, u, current));
+          bars.push(bar(d, u, current, monthNote(cur, k)));
         }
       }
-      this._data = { range, bars, from, today, cutoff, split, off };
+      // Vorjahr nur, wenn eingeschaltet; geht es schief, bleibt das Diagramm und das Vorjahr zeigt „keine Daten“
+      const vj = !!(this._config.vorjahr && this._vj);
+      if (vj) {
+        try {
+          await this._loadPrev({ bars, range, from, today, cutoff, src, devs, off, ids, idKey, hourly, pastDay, monthNote });
+        } catch (err) {
+          console.warn(`${TAG}: Vorjahr`, err);
+          bars.forEach((b) => {
+            b.prev = { value: null, approx: false, date: null, failed: true };
+          });
+        }
+      }
+      this._data = { range, bars, from, today, cutoff, split, off, vj };
+    }
+
+    // Vorjahr: je Säule derselbe Kalendertag bzw. Monat ein Jahr früher. Der laufende Tag bzw. Monat zählt nur bis
+    // zur gleichen Uhrzeit (Stundenwerte, die angebrochene Stunde anteilig); den ganzen Abschnitt hält „full“ fest.
+    async _loadPrev({ bars, range, from, today, cutoff, src, devs, off, ids, idKey, hourly, pastDay, monthNote }) {
+      const day = range.unit === "day";
+      const pFrom = day ? new Date(from.getFullYear() - 1, from.getMonth(), from.getDate()) : addMonths(from, -12);
+      const pEnd = day ? addDays(new Date(today.getFullYear() - 1, today.getMonth(), today.getDate()), 1) : addMonths(today, -11);
+      const prev = await this._days("prev", pFrom, pEnd, ids, src, devs, hourly, idKey);
+      // Der Vorjahrestag zu heute: bis zur gleichen Uhrzeit und ganz – stundengenau, nach einer Datenlücke geschätzt
+      const pDay = yearBack(today);
+      const pk = pDay ? ymd(pDay) : null;
+      let until = null;
+      let full = null;
+      if (pDay) {
+        const cut = new Date(pDay);
+        cut.setHours(cutoff.getHours(), cutoff.getMinutes(), cutoff.getSeconds(), cutoff.getMilliseconds());
+        if (prev.est.has(pk)) {
+          full = pastDay(pk, prev);
+          const f = Math.max(0, Math.min(1, (cut - pDay) / (addDays(pDay, 1) - pDay)));
+          until = { ...scaleUsage(full, f), approx: true, est: full.est };
+        } else if (!prev.gaps.has(pk)) {
+          const key = `${pDay.getTime()}|${idKey}`;
+          if (!this._prevDay || this._prevDay.key !== key) {
+            const res = (await this._stats(pDay, addDays(pDay, 1), ids, "hour")) || {};
+            this._prevDay = { key, hours: usage(res, src, "hour", devs) };
+          }
+          this._prevDay.hours.forEach((v, s) => {
+            const u = without(v, off);
+            full = addUsage(full, u);
+            until = addUsage(until, scaleUsage(u, Math.max(0, Math.min(1, (cut.getTime() - s) / 3600000))));
+          });
+        }
+      }
+      const entry = (u, date, extra) => ({
+        value: u ? u.haus : null,
+        approx: !!(u && u.approx),
+        est: (u && u.est) || null,
+        date,
+        ...extra,
+      });
+      const plus = (a, u) => ({ ...addUsage(a, u), approx: !!((a && a.approx) || u.approx) });
+      bars.forEach((b) => {
+        if (day) {
+          const d = yearBack(b.date);
+          const gap = !!d && prev.gaps.has(ymd(d));
+          if (!d) b.prev = entry(null, null);
+          else if (b.current) b.prev = entry(until, d, { partial: true, full: full ? full.haus : null, gap });
+          else b.prev = entry(pastDay(ymd(d), prev), d, { gap });
+          return;
+        }
+        const m = new Date(b.date.getFullYear() - 1, b.date.getMonth(), 1);
+        const month = ym(m);
+        let sum = null;
+        let before = null;
+        prev.days.forEach((v, k) => {
+          if (k.slice(0, 7) !== month) return;
+          const u = pastDay(k, prev);
+          sum = plus(sum, u);
+          if (b.current && pDay && k < ymd(pDay)) before = plus(before, u);
+        });
+        const note = monthNote(prev, month, b.current && pDay ? pk : null);
+        if (!b.current) b.prev = entry(sum, m, note);
+        else if (!pDay) b.prev = entry(sum, m, note); // 29. Februar: der ganze Vorjahres-Februar
+        else b.prev = entry(until ? plus(before, until) : before, m, { partial: true, full: sum ? sum.haus : null, ...note });
+      });
     }
 
     // ---------- Darstellung ----------
@@ -798,6 +1029,45 @@
       return `${PARTS.map(([k, name]) => `${name} ${this._kwh(parts[k])}`).join(" · ")} kWh`;
     }
 
+    // Änderung zum Vorjahr: „+7 %“, „−12 %“, „±0 %“ – leer, wenn es im Vorjahr nichts zu vergleichen gibt
+    _delta(cur, prev) {
+      if (!(prev > 0)) return "";
+      const r = Math.round(((cur - prev) / prev) * 100);
+      if (r === 0) return `±0${NBSP}%`;
+      return `${r > 0 ? "+" : "−"}${this._fmt(Math.abs(r), 0)}${NBSP}%`;
+    }
+
+    // Vergleichszeitraum: „Di, 25.11.2025“ bzw. „November 2025“, beim laufenden Abschnitt mit Uhrzeit und ganzem Wert
+    _prevTitle(b) {
+      const p = b.prev;
+      if (p.failed) return "konnte nicht geladen werden";
+      const d = p.date;
+      if (!d) return "kein gleicher Tag im Vorjahr";
+      const day = this._data.range.unit === "day";
+      let t = day
+        ? `${WEEKDAYS[d.getDay()]}, ${pad2(d.getDate())}.${pad2(d.getMonth() + 1)}.${d.getFullYear()}`
+        : `${MONTHS_LONG[d.getMonth()]} ${d.getFullYear()}`;
+      if (p.partial) {
+        const c = this._data.cutoff;
+        t += day ? ` bis ${this._time(c)}` : ` bis ${pad2(c.getDate())}.${pad2(c.getMonth() + 1)}., ${this._time(c)}`;
+        if (p.full !== null && p.full !== undefined) t += `${NL}ganzer ${day ? "Tag" : "Monat"} ${this._kwh(p.full)} kWh`;
+      }
+      const notes = this._dataNotes(p);
+      if (notes.length) t += `${NL}${notes.join(NL)}`;
+      return t;
+    }
+
+    // Hinweise zu Datenlücken und gekürzten Säulen (Tooltip)
+    _dataNotes(x) {
+      const out = [];
+      const days = (n) => `${n} ${n === 1 ? "Tag" : "Tage"}`;
+      if (x.est) out.push(`≈ geschätzt: Datenlücke ${spanText(x.est)}, Nachholwert verteilt`);
+      if (x.estDays) out.push(`≈ ${days(x.estDays)} geschätzt (Datenlücke, Nachholwert verteilt)`);
+      if (x.gapDays) out.push(`${days(x.gapDays)} ohne Daten`);
+      if (x.value !== null && x.value !== undefined && this._scale && x.value > this._scale.max) out.push("Säule gekürzt (Ausreißer)");
+      return out;
+    }
+
     _rangeText() {
       const { from, today, range } = this._data;
       if (range.unit === "day") {
@@ -839,7 +1109,10 @@
             `<button type="button" class="chip" data-dev="${i}" aria-pressed="false" title="${esc(`Verbrauch ohne ${g.name} zeigen`)}">ohne ${esc(g.name)}</button>`,
         )
         .join("");
-      const controls = toggle || chips ? `<div class="controls">${chips}${toggle}</div>` : "";
+      const vjHtml = cfg.vorjahr
+        ? `<button type="button" class="chip" data-vj aria-pressed="false" title="Verbrauch im gleichen Zeitraum ein Jahr früher neben jeder Säule zeigen">Vorjahr</button>`
+        : "";
+      const controls = toggle || chips || vjHtml ? `<div class="controls">${vjHtml}${chips}${toggle}</div>` : "";
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
         <ha-card>
@@ -857,7 +1130,7 @@
                 <div class="yaxis"><span class="unit">kWh</span><div class="yticks"></div></div>
                 <div class="plot" tabindex="0" role="group">
                   <div class="inner"><div class="grid"></div><div class="bars"></div></div>
-                  <div class="tip" hidden><div class="tv"></div><div class="tl"></div><div class="tp"></div><div class="tx"></div></div>
+                  <div class="tip" hidden><div class="tv"></div><div class="tl"></div><div class="tp"></div><div class="tx"></div><div class="ty" hidden><div class="tyl"><i class="key vj"></i><span></span></div><div class="tyd"></div></div></div>
                 </div>
               </div>
               <div class="xaxis"></div>
@@ -888,7 +1161,7 @@
         });
       });
 
-      root.querySelectorAll(".chip").forEach((chip) => {
+      root.querySelectorAll(".chip[data-dev]").forEach((chip) => {
         chip.addEventListener("click", (ev) => {
           ev.stopPropagation();
           const name = this._config.geraete[Number(chip.dataset.dev)].name;
@@ -903,6 +1176,22 @@
           this._refresh();
         });
       });
+
+      const vjChip = root.querySelector(".chip[data-vj]");
+      if (vjChip) {
+        vjChip.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this._vj = !this._vj;
+          try {
+            window.localStorage.setItem(STORE_VJ, this._vj ? "1" : "0");
+          } catch (e) {
+            /* ohne Speicher gilt die Auswahl bis zum Neuladen */
+          }
+          this._render();
+          // Ausschalten wirkt sofort; zum Einschalten fehlen eventuell noch die Vorjahreswerte
+          if (this._vj && !(this._data && this._data.vj)) this._refresh();
+        });
+      }
 
       const plot = root.querySelector(".plot");
       const bars = root.querySelector(".bars");
@@ -954,11 +1243,16 @@
       if (!this._built) this._build();
       const root = this.shadowRoot;
       root.querySelectorAll(".toggle button").forEach((b) => b.classList.toggle("on", b.dataset.range === this._range.key));
-      root.querySelectorAll(".chip").forEach((chip) => {
+      root.querySelectorAll(".chip[data-dev]").forEach((chip) => {
         const on = this._off.has(this._config.geraete[Number(chip.dataset.dev)].name);
         chip.classList.toggle("on", on);
         chip.setAttribute("aria-pressed", String(on));
       });
+      const vjChip = root.querySelector(".chip[data-vj]");
+      if (vjChip) {
+        vjChip.classList.toggle("on", this._vj);
+        vjChip.setAttribute("aria-pressed", String(this._vj));
+      }
 
       const msg = root.querySelector(".msg");
       const chart = root.querySelector(".chart");
@@ -976,7 +1270,13 @@
       chart.hidden = false;
       // beim Umschalten bleibt das alte Diagramm blass stehen, bis die neuen Werte da sind
       const offNow = this._config.geraete.map((g) => g.name).filter((n) => this._off.has(n));
-      chart.classList.toggle("loading", data.range.key !== this._range.key || data.off.join("|") !== offNow.join("|"));
+      chart.classList.toggle(
+        "loading",
+        data.range.key !== this._range.key || data.off.join("|") !== offNow.join("|") || (this._vj && !data.vj),
+      );
+      // Vorjahr: geladen und eingeschaltet – beim Ausschalten verschwindet es sofort
+      const pair = this._pair();
+      chart.classList.toggle("pair", pair);
 
       const bars = data.bars;
       const n = bars.length;
@@ -993,15 +1293,36 @@
           this._maxIdx = i;
         }
       });
-      this._scale = niceScale(peak);
+      // Achse: einzelne Ausreißer (über dem Vierfachen des Medians, höchstens jeder zehnte Wert) bestimmen sie nicht –
+      // ihre Säulen werden gekürzt gezeichnet und tragen ihren Wert
+      const vals = [];
+      bars.forEach((b) => {
+        if (b.value !== null && b.value > 0) vals.push(b.value);
+        if (pair && b.prev && b.prev.value !== null && b.prev.value > 0) vals.push(b.prev.value);
+      });
+      vals.sort((a, b) => a - b);
+      const median = vals.length >= 4 ? vals[Math.floor(vals.length / 2)] : 0;
+      const wild = median > 0 ? vals.filter((v) => v > OUTLIER * median).length : 0;
+      const few = wild > 0 && wild <= Math.max(1, Math.floor(vals.length / 10));
+      this._scale = niceScale(few ? Math.max(...vals.filter((v) => v <= OUTLIER * median)) : vals[vals.length - 1] || 0);
 
       const parts = [this._rangeText()];
       if (data.off.length) parts.push(`ohne ${data.off.join(", ")}`);
       if (withData.length) {
-        parts.push(`Σ ${this._kwh(total)} kWh`);
+        parts.push(`Σ ${withData.some((b) => b.est || b.estDays) ? "≈" : ""}${this._kwh(total)} kWh`);
         if (avg !== null) parts.push(`Ø ${this._kwh(avg)} kWh/${day ? "Tag" : "Monat"}`);
       } else {
         parts.push("keine Daten");
+      }
+      // Vergleich mit dem Vorjahr über die Säulen, für die es beide Werte gibt
+      if (pair && withData.length) {
+        const both = withData.filter((b) => b.prev && b.prev.value !== null);
+        const prevSum = both.reduce((a, b) => a + b.prev.value, 0);
+        const delta = this._delta(both.reduce((a, b) => a + b.value, 0), prevSum);
+        const pre = both.some((b) => b.prev.est || b.prev.estDays) ? "≈" : "";
+        if (!both.length) parts.push("Vorjahr: keine Daten");
+        else if (both.length < withData.length) parts.push(`Vorjahr ${pre}${this._kwh(prevSum)} kWh (lückenhaft)`);
+        else parts.push(delta ? `${delta} zum Vorjahr (${pre}${this._kwh(prevSum)} kWh)` : `Vorjahr ${pre}${this._kwh(prevSum)} kWh`);
       }
       sub.textContent = parts.map((p) => p.split(" ").join(NBSP)).join(NBSP + "· "); // umbrechen nur nach dem Punkt
 
@@ -1025,7 +1346,7 @@
       if (barsEl.children.length !== n) {
         const segs = PARTS.map(([k]) => `<i class="seg ${k}"></i>`).join("");
         barsEl.innerHTML = bars
-          .map((_, i) => `<div class="slot" data-i="${i}"><div class="bar">${segs}</div><span class="lbl" hidden></span></div>`)
+          .map((_, i) => `<div class="slot" data-i="${i}"><div class="vbar"></div><div class="bar">${segs}</div><span class="lbl" hidden></span></div>`)
           .join("");
         xEl.innerHTML = bars.map(() => `<div class="xl"><span class="t"></span><span class="b"></span></div>`).join("");
         void barsEl.offsetWidth;
@@ -1037,15 +1358,23 @@
         const barEl = slot.querySelector(".bar");
         barEl.style.height = `${pct}%`;
         barEl.classList.toggle("split", !!b.parts);
+        barEl.classList.toggle("clip", b.value !== null && b.value > this._scale.max);
+        barEl.classList.toggle("est", !!b.est);
         barEl.querySelectorAll(".seg").forEach((seg, k) => {
           seg.style.flexGrow = b.parts ? String(b.parts[PARTS[k][0]]) : "0";
         });
+        const p = pair && b.prev ? b.prev : null;
+        const vbar = slot.querySelector(".vbar");
+        vbar.style.height = p && p.value !== null ? `${Math.min(100, (p.value / this._scale.max) * 100)}%` : "0%";
+        vbar.classList.toggle("clip", !!(p && p.value !== null && p.value > this._scale.max));
+        vbar.classList.toggle("est", !!(p && p.est));
         slot.classList.toggle("cur", b.current);
         slot.classList.toggle("none", b.value === null);
         slot.classList.toggle("on", i === this._active);
-        let label = `${this._barTitle(b)}: ${b.value === null ? "keine Daten" : `${this._kwh(b.value)} kWh`}`;
+        let label = `${this._barTitle(b)}: ${b.value === null ? (b.gap ? "Datenlücke" : "keine Daten") : `${this._kwh(b.value)} kWh`}`;
         if (b.parts && b.value > 0) label += ` (${b.approx ? "ungefähr " : ""}${this._partsText(b.parts)})`;
         if (data.off.length && b.value !== null) label += `, ohne ${data.off.join(", ")}: ${this._kwh(b.ohne)} kWh`;
+        if (p) label += `, Vorjahr ${p.value === null ? (p.gap ? "Datenlücke" : "keine Daten") : `${this._kwh(p.value)} kWh`}`;
         slot.setAttribute("aria-label", label);
       });
       root.querySelector(".plot").setAttribute(
@@ -1072,6 +1401,24 @@
           legend.appendChild(item);
         });
       }
+      const swatch = (cls, text, title) => {
+        const item = document.createElement("span");
+        item.className = "lg";
+        const sw = document.createElement("i");
+        sw.className = `sw ${cls}`;
+        item.append(sw, document.createTextNode(text));
+        item.title = title;
+        legend.appendChild(item);
+      };
+      if (pair) {
+        if (!data.split) swatch("haus", "Verbrauch", "Verbrauch im Zeitraum");
+        const unit = day ? "Tag" : "Monat";
+        swatch("vj", "Vorjahr", `Gleicher ${unit} ein Jahr früher, beim laufenden ${unit} bis zur gleichen Uhrzeit`);
+      }
+      // schraffiert: nach einer Datenlücke geschätzt
+      if (bars.some((b) => b.est || (pair && b.prev && b.prev.est))) {
+        swatch("est", "geschätzt", "Datenlücke: der nachgeholte Verbrauch ist gleichmäßig auf die Tage verteilt");
+      }
 
       // Tabelle, neueste zuerst
       const cell = (tag, text, cls) => {
@@ -1084,7 +1431,15 @@
       const tbody = root.querySelector(".values tbody");
       thead.textContent = "";
       tbody.textContent = "";
-      if (data.split) {
+      const vjHead = (tr) => {
+        if (!pair) return;
+        const th = cell("th", "Vorjahr");
+        const key = document.createElement("i");
+        key.className = "key vj";
+        th.prepend(key);
+        tr.append(th, cell("th", "±"));
+      };
+      if (data.split && !pair) {
         const tr = document.createElement("tr");
         tr.appendChild(cell("th", ""));
         PARTS.forEach(([k, name]) => {
@@ -1097,9 +1452,12 @@
         tr.appendChild(cell("th", "Σ kWh"));
         if (data.off.length) tr.appendChild(cell("th", data.off.length === 1 ? data.off[0] : "Geräte"));
         thead.appendChild(tr);
-      } else if (data.off.length) {
+      } else if (data.off.length || pair) {
+        // Mit Vorjahr ohne Aufteilung, damit die Tabelle auch auf dem Handy in die Karte passt
         const tr = document.createElement("tr");
-        tr.append(cell("th", ""), cell("th", "kWh"), cell("th", data.off.length === 1 ? data.off[0] : "Geräte"));
+        tr.append(cell("th", ""), cell("th", "kWh"));
+        if (data.off.length) tr.appendChild(cell("th", data.off.length === 1 ? data.off[0] : "Geräte"));
+        vjHead(tr);
         thead.appendChild(tr);
       }
       bars
@@ -1110,13 +1468,22 @@
           if (b.current) tr.className = "cur";
           tr.appendChild(cell("td", b.current ? `${this._barName(b)} (bisher)` : this._barName(b)));
           const pre = b.approx ? "≈" : "";
-          if (data.split) {
+          const sumPre = b.est || b.estDays ? "≈" : "";
+          if (data.split && !pair) {
             PARTS.forEach(([k]) => tr.appendChild(cell("td", b.parts ? `${pre}${this._kwh(b.parts[k])}` : "–")));
-            tr.appendChild(cell("td", b.value === null ? "–" : this._kwh(b.value), "sum"));
+            tr.appendChild(cell("td", b.value === null ? "–" : `${sumPre}${this._kwh(b.value)}`, "sum"));
+          } else if (pair) {
+            tr.appendChild(cell("td", b.value === null ? "–" : `${sumPre}${this._kwh(b.value)}`, "sum"));
           } else {
             tr.appendChild(cell("td", b.value === null ? "–" : `${this._kwh(b.value)}${data.off.length ? "" : " kWh"}`));
           }
           if (data.off.length) tr.appendChild(cell("td", b.value === null ? "–" : this._kwh(b.ohne)));
+          if (pair) {
+            const p = b.prev;
+            const has = !!(p && p.value !== null);
+            tr.appendChild(cell("td", has ? `${p.approx ? "≈" : ""}${this._kwh(p.value)}` : "–"));
+            tr.appendChild(cell("td", has && b.value !== null ? this._delta(b.value, p.value) || "–" : "–"));
+          }
           tbody.appendChild(tr);
         });
 
@@ -1168,10 +1535,18 @@
         cell.querySelector(".b").textContent = s;
       });
 
-      // Werte über der höchsten und der neuesten Säule – nur wenn sie nirgends anstoßen
+      // Werte über der höchsten und der neuesten Säule – nur wenn sie nirgends anstoßen. Mit Vorjahr steht die
+      // Säule rechts im Paar, die Vorjahres-Säule links daneben (je höchstens 14 px, 2 px Abstand).
       const innerH = H - PAD_TOP;
-      const bw = Math.min(24, Math.max(0, slot - 2));
+      const pair = this._pair();
+      const half = Math.min(14, Math.max(0, slot / 2 - 2));
+      const bw = pair ? half : Math.min(24, Math.max(0, slot - 2));
       const heights = bars.map((b) => (b.value === null ? 0 : Math.min(1, b.value / this._scale.max) * innerH));
+      const prevHeights = bars.map((b) =>
+        pair && b.prev && b.prev.value !== null ? Math.min(1, b.prev.value / this._scale.max) * innerH : 0,
+      );
+      const barLeft = (j) => (pair ? j * slot + slot / 2 + 1 : j * slot + (slot - bw) / 2);
+      const prevLeft = (j) => j * slot + slot / 2 - 1 - half;
       // Anteile, die keine 3 px hoch wären, bleiben weg (stehen aber im Tooltip und in der Tabelle)
       root.querySelectorAll(".bars .slot").forEach((el, i) => {
         const b = bars[i];
@@ -1183,15 +1558,16 @@
       root.querySelectorAll(".bars .slot").forEach((el, i) => {
         const lbl = el.querySelector(".lbl");
         const b = bars[i];
-        const want = b.value !== null && n > 1 && (i === this._maxIdx || i === n - 1);
+        const want = b.value !== null && n > 1 && (i === this._maxIdx || i === n - 1 || b.value > this._scale.max);
         if (!want) {
           lbl.hidden = true;
           return;
         }
         const text = this._kwh(b.value);
         const w = this._textW(text) + 4;
+        const cx = barLeft(i) + bw / 2;
         let align = "c";
-        let left = (i + 0.5) * slot - w / 2;
+        let left = cx - w / 2;
         if (left < 0) {
           align = "l";
           left = i * slot;
@@ -1201,13 +1577,14 @@
         }
         const bottom = heights[i] + 3;
         let clash = bottom + 14 > H;
+        const hits = (a, h) => a + bw > left && a < left + w && h > bottom - 1;
         for (let j = 0; j < n && !clash; j += 1) {
-          if (j === i) continue;
-          const a = j * slot + (slot - bw) / 2;
-          if (a + bw > left && a < left + w && heights[j] > bottom - 1) clash = true;
+          if (j !== i && hits(barLeft(j), heights[j])) clash = true;
+          if (pair && hits(prevLeft(j), prevHeights[j])) clash = true;
         }
         lbl.textContent = text;
         lbl.dataset.align = align;
+        lbl.style.left = pair && align === "c" ? `${cx - i * slot}px` : "";
         lbl.style.bottom = `${bottom}px`;
         lbl.hidden = clash;
       });
@@ -1233,7 +1610,7 @@
         return;
       }
       const b = this._data.bars[this._active];
-      const value = b.value === null ? "keine Daten" : `${this._kwh(b.value)} kWh`;
+      const value = b.value === null ? (b.gap ? "Datenlücke" : "keine Daten") : `${b.est || b.estDays ? "≈ " : ""}${this._kwh(b.value)} kWh`;
       tip.querySelector(".tv").textContent = value;
       tip.querySelector(".tl").textContent = b.current ? `${this._barTitle(b)} · läuft noch` : this._barTitle(b);
       const tp = tip.querySelector(".tp");
@@ -1260,11 +1637,31 @@
       }
       const tx = tip.querySelector(".tx");
       const off = this._data.off;
-      tx.hidden = !off.length || b.value === null;
-      tx.textContent = tx.hidden ? "" : `ohne ${off.join(", ")}: ${this._kwh(b.ohne)} kWh${b.approx ? `${NL}Aufteilung geschätzt` : ""}`;
+      const notes = [];
+      if (off.length && b.value !== null) {
+        const mix = b.approx && !b.est && !b.estDays ? `${NL}Aufteilung geschätzt` : "";
+        notes.push(`ohne ${off.join(", ")}: ${this._kwh(b.ohne)} kWh${mix}`);
+      }
+      notes.push(...this._dataNotes(b));
+      tx.hidden = !notes.length;
+      tx.textContent = notes.join(NL);
+      // Vorjahr: Wert und Änderung, darunter der Vergleichszeitraum
+      const ty = tip.querySelector(".ty");
+      const p = this._pair() ? b.prev : null;
+      let vjText = "";
+      if (p) {
+        const delta = p.value !== null && b.value !== null ? this._delta(b.value, p.value) : "";
+        vjText =
+          p.value === null
+            ? `Vorjahr: ${p.gap ? "Datenlücke" : "keine Daten"}`
+            : `Vorjahr ${p.approx ? `≈${NBSP}` : ""}${this._kwh(p.value)} kWh${delta ? ` · ${delta}` : ""}`;
+        ty.querySelector(".tyl span").textContent = vjText;
+        ty.querySelector(".tyd").textContent = this._prevTitle(b);
+      }
+      ty.hidden = !p;
       tip.hidden = false;
       root.querySelector(".live").textContent =
-        `${this._barTitle(b)}: ${value}${tp.hidden ? "" : ` (${this._partsText(b.parts)})`}`;
+        `${this._barTitle(b)}: ${value}${tp.hidden ? "" : ` (${this._partsText(b.parts)})`}${vjText ? `, ${vjText}` : ""}`;
       this._placeTip();
     }
 
@@ -1280,7 +1677,9 @@
       const slot = W / n;
       const tw = tip.offsetWidth;
       const th = tip.offsetHeight;
-      const frac = b.value === null ? 0 : Math.min(1, b.value / this._scale.max);
+      const pair = this._pair();
+      const pv = pair && b.prev && b.prev.value !== null ? b.prev.value : 0;
+      const frac = Math.min(1, Math.max(b.value === null ? 0 : b.value, pv) / this._scale.max);
       const barTop = PAD_TOP + (H - PAD_TOP) * (1 - frac);
       const cx = (this._active + 0.5) * slot;
       const minLeft = -(this._gutter || 0);
@@ -1288,7 +1687,7 @@
       let top = barTop - th - 6;
       if (top < 0) {
         top = 2;
-        const half = Math.min(24, slot - 2) / 2 + 6;
+        const half = (pair ? Math.min(14, Math.max(0, slot / 2 - 2)) + 1 : Math.min(24, slot - 2) / 2) + 6;
         left = cx + half + tw <= W ? cx + half : Math.max(minLeft, cx - half - tw);
       }
       tip.style.left = `${left}px`;
@@ -1322,6 +1721,7 @@
     { name: "akku", selector: { entity: { multiple: true, filter: energyFilter } } },
     { name: "split", selector: { boolean: {} } },
     { name: "geraete", selector: { object: {} } },
+    { name: "vorjahr", selector: { boolean: {} } },
     { name: "color", selector: { text: {} } },
   ];
   const EDITOR_LABELS = {
@@ -1334,6 +1734,7 @@
     akku: "Akku-Entladung (für die Aufteilung)",
     split: "Nach Netz, PV und Akku aufteilen",
     geraete: "Geräte zum Ausklammern",
+    vorjahr: "Schalter „Vorjahr“ zeigen",
     color: "Säulenfarbe ohne Aufteilung",
   };
   const EDITOR_HELPERS = {
@@ -1344,6 +1745,7 @@
     netz: "Ohne Netzbezug zeigt die Karte eine Farbe. Bei leerem „addiert“ kommt er aus den Energie-Einstellungen.",
     akku: "Zum Beispiel der Zähler der Akku-Entladung; leer = nur Netz und PV.",
     geraete: "Liste mit name und entity, z. B. „- name: Auto laden“ und darunter „entity: sensor.wallbox_energie“. Je Gerät gibt es einen Schalter „ohne …“.",
+    vorjahr: "Zeigt auf Wunsch neben jeder Säule grau den Verbrauch im gleichen Zeitraum ein Jahr früher.",
     color: "Zum Beispiel #6250d6 – leer lassen für die Standardfarbe.",
   };
 
@@ -1379,6 +1781,7 @@
         akku: Array.isArray(c.akku) ? c.akku : c.akku ? [c.akku] : [],
         split: c.split !== false,
         geraete: Array.isArray(c.geraete) ? c.geraete : [],
+        vorjahr: c.vorjahr !== false,
         color: c.color || "",
       };
     }
@@ -1394,6 +1797,7 @@
       });
       if (config.split !== false) delete config.split;
       if (!Array.isArray(config.geraete) || !config.geraete.length) delete config.geraete;
+      if (config.vorjahr !== false) delete config.vorjahr;
       if (!config.color) delete config.color;
       this._config = config;
       this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
@@ -1406,7 +1810,7 @@
   window.customCards.push({
     type: TAG,
     name: "Hausverbrauch als Säulen",
-    description: "Gesamter Stromverbrauch je Tag oder Monat, aufgeteilt nach Netz, PV und Akku – umschaltbar von 14 Tagen bis 12 Monate, einzelne Geräte (z. B. Auto laden) abschaltbar.",
+    description: "Gesamter Stromverbrauch je Tag oder Monat, aufgeteilt nach Netz, PV und Akku – umschaltbar von 14 Tagen bis 12 Monate, einzelne Geräte (z. B. Auto laden) abschaltbar, auf Wunsch mit dem Vorjahr daneben.",
   });
   console.info(`%c HAUSVERBRAUCH-BALKEN-CARD %c ${VERSION} `, "color:#fff;background:#6250d6;font-weight:600", "color:#6250d6");
 })();

@@ -6,7 +6,8 @@ Zeigt den gesamten Stromverbrauch des Hauses als Säulen – je Tag (z. B. 14 Ta
 und Aufteilung; unter „Werte“ stehen alle Zahlen als Tabelle.
 
 Optional lassen sich einzelne Großverbraucher ausklammern (z. B. das Laden des E-Autos): Für jedes Gerät
-gibt es oben einen Schalter „ohne …“.
+gibt es oben einen Schalter „ohne …“. Der Schalter **„Vorjahr“** zeigt neben jeder Säule grau den Verbrauch
+im gleichen Zeitraum ein Jahr früher.
 
 *English: Total household electricity consumption as daily or monthly columns, split into grid, solar and
 battery; optional switches to exclude big consumers such as EV charging. German user interface.*
@@ -63,8 +64,9 @@ Alle außer `colors` auch im Bearbeiten-Dialog.
 | `netz` | optional, Netzbezug für die Aufteilung; ohne `netz` eine Farbe |
 | `akku` | optional, Akku-Entladung für die Aufteilung |
 | `split` | optional, `false` = nicht aufteilen |
-| `colors` | optional, `{ netz: "#488fc2", pv: "#ff9800", akku: "#4db6ac" }` |
+| `colors` | optional, `{ netz: "#488fc2", pv: "#ff9800", akku: "#4db6ac", vorjahr: "#c8c8c8" }` |
 | `color` | optional, Säulenfarbe ohne Aufteilung (Standard `#6250d6`) |
+| `vorjahr` | optional, `false` = kein Schalter „Vorjahr“ (Standard: Schalter vorhanden, aus) |
 | `geraete` | optional, Geräte zum Ausklammern: je Gerät `name` und `entity` (ein Zähler oder eine Liste) |
 
 Bis 2 Monate zeigt die Karte Tage (1 Monat = 30 Tage), ab 3 Monaten Monate.
@@ -76,9 +78,17 @@ Bis 2 Monate zeigt die Karte Tage (1 Monat = 30 Tage), ab 3 Monaten Monate.
   Rest), PV = was übrig bleibt.
 - Zählersprünge (negativ oder mehr als 500 kWh am Tag bzw. 50 kWh je Stunde) gelten als Zählerfehler und
   zählen nicht.
+- Datenlücken: Tage ohne Werte oder mit unter 1 kWh (die Zähler standen still) erscheinen als Lücke. Holen die
+  Zähler danach alles auf einmal nach, wird dieser Nachholwert gleichmäßig auf die Lücke verteilt (≈ geschätzt).
+- Einzelne Ausreißer (über dem Vierfachen des Medians) bestimmen die Achse nicht: Ihre Säule wird gekürzt
+  gezeichnet und trägt ihren Wert.
 - Der heutige Tag kommt aus den Stundenwerten plus den 5-Minuten-Werten der laufenden Stunde.
 - Ein ausgeklammertes Gerät bekommt den Strommix des Hauses in derselben Stunde (Tagesansicht) bzw. am
   selben Tag (Monatsansicht, dort deshalb „≈“). Die Schalter merkt sich der Browser.
+- Vorjahr: derselbe Kalendertag bzw. Monat ein Jahr früher. Beim laufenden Tag bzw. Monat zählt das Vorjahr nur
+  bis zur gleichen Uhrzeit (Stundenwerte, die angebrochene Stunde anteilig); den ganzen Vorjahrestag bzw.
+  -monat zeigt der Tooltip. Ausgeklammerte Geräte fehlen auch im Vorjahr; der 29. Februar hat keinen
+  Vorjahrestag. Die Tabelle unter „Werte“ zeigt dann Summe, Vorjahr und Änderung.
 
 ## Hinweise
 
