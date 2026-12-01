@@ -1809,7 +1809,7 @@
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: TAG,
-    name: "Hausverbrauch als Säulen",
+    name: "peBs Hausverbrauch als Säulen",
     description: "Gesamter Stromverbrauch je Tag oder Monat, aufgeteilt nach Netz, PV und Akku – umschaltbar von 14 Tagen bis 12 Monate, einzelne Geräte (z. B. Auto laden) abschaltbar, auf Wunsch mit dem Vorjahr daneben.",
   });
   console.info(`%c HAUSVERBRAUCH-BALKEN-CARD %c ${VERSION} `, "color:#fff;background:#6250d6;font-weight:600", "color:#6250d6");

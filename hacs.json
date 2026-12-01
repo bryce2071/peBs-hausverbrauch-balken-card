@@ -1,5 +1,5 @@
 {
-  "name": "Hausverbrauch-Balken",
+  "name": "peBs Hausverbrauch-Balken",
   "filename": "hausverbrauch-balken-card.js",
   "render_readme": true,
   "homeassistant": "2025.1.0"

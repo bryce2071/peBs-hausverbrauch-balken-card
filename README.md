@@ -16,7 +16,7 @@ battery; optional switches to exclude big consumers such as EV charging. German 
 
 1. **Einstellungen → Marketplace → Über Link hinzufügen** und
    `https://github.com/bryce2071/peBs-hausverbrauch-balken-card` eintragen (Typ *Dashboard*), dann
-   **Hausverbrauch-Balken** herunterladen. Die Ressource trägt der Marketplace selbst ein.
+   **peBs Hausverbrauch-Balken** herunterladen. Die Ressource trägt der Marketplace selbst ein.
 2. Browser bzw. App einmal neu laden. Danach steht die Karte in der Kartenauswahl.
 
 Ohne weitere Angaben nimmt die Karte alles aus den **Energie-Einstellungen**: Verbrauch = Netzbezug −
