@@ -48,7 +48,7 @@
  *
  * Bis 2 Monate zeigt die Karte Tage (1 Monat = 30 Tage), ab 3 Monaten Monate.
  *
- * Quelle: https://github.com/bryce2071/hausverbrauch-balken-card (MIT-Lizenz)
+ * Quelle: https://github.com/bryce2071/peBs-hausverbrauch-balken-card (MIT-Lizenz)
  */
 (() => {
   const TAG = "hausverbrauch-balken-card";
