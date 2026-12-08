@@ -90,6 +90,10 @@ Bis 2 Monate zeigt die Karte Tage (1 Monat = 30 Tage), ab 3 Monaten Monate.
   -monat zeigt der Tooltip. Ausgeklammerte Geräte fehlen auch im Vorjahr; der 29. Februar hat keinen
   Vorjahrestag. Die Tabelle unter „Werte“ zeigt dann Summe, Vorjahr und Änderung.
 
+## Markieren und kopieren
+
+Texte und Zahlen lassen sich markieren – am Handy lange antippen, am Rechner mit der Maus ziehen oder doppelt klicken – und dann wie gewohnt kopieren. Home Assistant sperrt das im Dashboard sonst. Solange etwas markiert ist, aktualisiert sich die Karte nicht, damit die Markierung bleibt; danach holt sie es nach. Ein Tipp auf eine Säule zeigt ihre Werte als Zettel. Der Zettel bleibt stehen, bis du daneben tippst, lässt sich markieren und kopiert mit „Kopieren“ alles. Die Tabelle unter „Werte“ lässt sich ebenfalls markieren.
+
 ## Hinweise
 
 - Wer die Datei vorher von Hand eingebunden hatte (`/local/hausverbrauch-balken-card.js`), entfernt diese
