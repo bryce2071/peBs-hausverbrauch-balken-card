@@ -1,5 +1,5 @@
 /*
- * Hausverbrauch-Balken-Karte für Home Assistant  –  v1.4.0
+ * Hausverbrauch-Balken-Karte für Home Assistant  –  v1.7.0
  * Zeigt den gesamten Stromverbrauch des Hauses als Säulen: je Tag (14 Tage, 1 Monat) oder je Monat
  * (3, 6, 12 Monate) – umschaltbar oben rechts, die Auswahl wird gemerkt. Jede Säule ist nach Herkunft
  * aufgeteilt: Netz (unten), PV, Akku. Der laufende Tag bzw. Monat ist heller. Ein Tipp auf eine Säule
@@ -27,6 +27,12 @@
  * Vorjahrestag. Die Tabelle unter „Werte“ zeigt dann Summe, Vorjahr und Änderung. Auch diesen Schalter merkt sich
  * jedes Gerät.
  *
+ * Außentemperatur (temperatur): Ein schmaler Streifen unter den Säulen zeigt je Säule genau darunter das Tagesmittel
+ * (Monatsansicht: Monatsmittel) eines Temperatursensors aus der Langzeitstatistik – mit eigener Achse in °, damit die
+ * Säulen ihre kWh-Achse für sich behalten. Der laufende Tag bzw. Monat zählt bis zur letzten vollen Stunde. Mit
+ * „Vorjahr“ zeigt eine graue Linie die Temperatur ein Jahr früher. Tooltip: Mittel, Tiefst- und Höchstwert; Tabelle:
+ * Spalte „°C“. Der Schalter „Temperatur“ blendet den Streifen aus (Standard: an, gemerkt je Gerät).
+ *
  * type: custom:hausverbrauch-balken-card
  * title: Hausverbrauch                  # optional, Überschrift
  * range: 14d                            # optional, Start-Zeitraum: 1–90 Tage (14d) oder 1–36 Monate (3m)
@@ -42,6 +48,7 @@
  * colors: { netz: "#488fc2", pv: "#ff9800", akku: "#4db6ac" }   # optional, auch vorjahr: "#c8c8c8"
  * color: "#6250d6"                      # optional, Säulenfarbe ohne Aufteilung
  * vorjahr: true                         # optional, false = kein Schalter „Vorjahr“
+ * temperatur: sensor.aussentemperatur   # optional, Außentemperatur (Langzeitstatistik) als Streifen unter den Säulen
  * geraete:                              # optional, Geräte zum Ausklammern (Schalter „ohne …“)
  *   - name: Auto laden
  *     entity: sensor.wallbox_energie    # ein Zähler oder eine Liste
@@ -53,7 +60,7 @@
 (() => {
   const TAG = "hausverbrauch-balken-card";
   const EDITOR_TAG = `${TAG}-editor`;
-  const VERSION = "1.6.0";
+  const VERSION = "1.7.0";
   if (customElements.get(TAG)) return;
 
   const DEFAULT_RANGE = "14d";
@@ -63,6 +70,8 @@
   const STORE_KEY = `${TAG}:range`;
   const STORE_OFF = `${TAG}:ohne`;
   const STORE_VJ = `${TAG}:vorjahr`;
+  const STORE_TEMP = `${TAG}:temperatur`;
+  const TEMP_PAD = 8; // Platz über und unter der Temperatur-Linie für Punkte und Beschriftung
   const LIMIT = { day: 500, hour: 50, "5minute": 50 }; // kWh je Zähler und Abschnitt – mehr gilt als Zählerfehler
   const PAD_TOP = 24; // Platz über der höchsten Säule für ihren Wert
   const GAP_KWH = 1; // Tage mit weniger Hausverbrauch gelten als Datenlücke (Zähler standen still)
@@ -93,11 +102,16 @@
       --hvb-pv: var(--hausverbrauch-pv-color, #ff9800);
       --hvb-akku: var(--hausverbrauch-akku-color, #4db6ac);
       --hvb-vj: var(--hausverbrauch-vorjahr-color, #c8c8c8);
+      --hvb-vjl: color-mix(in srgb, var(--hvb-vj) 72%, #000); /* Vorjahr als Linie: eine Stufe dunkler */
+      --hvb-temp: var(--hausverbrauch-temperatur-color, #ec4647);
+      --hvb-ring: var(--card-background-color, var(--ha-card-background, #fff));
       --gutter: 34px;
     }
     :host([dark]) {
       --hvb-bar: var(--hausverbrauch-balken-color, #9085e9);
       --hvb-vj: var(--hausverbrauch-vorjahr-color, #686868);
+      --hvb-vjl: color-mix(in srgb, var(--hvb-vj) 85%, #fff);
+      --hvb-temp: var(--hausverbrauch-temperatur-color, #eb6263);
     }
     [hidden] { display: none !important; }
     ha-card { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
@@ -139,13 +153,42 @@
       height: var(--hausverbrauch-balken-height, 200px); min-height: 140px;
     }
     .yaxis { position: relative; }
-    .unit, .yticks span {
+    .unit, .yticks span, .tticks span {
       position: absolute; right: 6px; color: var(--secondary-text-color);
       font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums;
     }
     .unit { top: 0; }
     .yticks { position: absolute; left: 0; right: 0; top: ${PAD_TOP}px; bottom: 0; }
-    .yticks span { transform: translateY(50%); }
+    .yticks span, .tticks span { transform: translateY(50%); }
+    /* Außentemperatur: eigener Streifen unter den Säulen, gleiche Spalten, eigene Achse */
+    .twrap {
+      flex: none; display: grid; grid-template-columns: var(--gutter) minmax(0, 1fr);
+      height: var(--hausverbrauch-temperatur-height, 72px); margin-top: 10px;
+    }
+    .tyaxis { position: relative; }
+    .tticks { position: absolute; left: 0; right: 0; top: ${TEMP_PAD}px; bottom: ${TEMP_PAD}px; }
+    .tplot { position: relative; }
+    .tcols { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); }
+    .tslot { position: relative; margin: 0 1px; border-radius: 4px; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background 0.15s ease; }
+    .tslot.none { cursor: default; }
+    .tslot.on { background: var(--hvb-wash); }
+    .tinner { position: absolute; left: 0; right: 0; top: ${TEMP_PAD}px; bottom: ${TEMP_PAD}px; pointer-events: none; }
+    .tsvg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+    .tsvg path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .tsvg .tln { stroke: var(--hvb-temp); }
+    .tsvg .tvj { stroke: var(--hvb-vjl); }
+    .tsvg circle { fill: var(--hvb-temp); stroke: var(--hvb-ring); stroke-width: 2; }
+    .tsvg circle.vj { fill: var(--hvb-vjl); }
+    .tsvg circle.cur { fill: color-mix(in srgb, var(--hvb-temp) 50%, var(--hvb-ring)); }
+    .tsvg.dense circle:not(.on):not(.solo), .tsvg circle.vj:not(.on):not(.solo) { display: none; }
+    .tlbl {
+      position: absolute; pointer-events: none; padding: 0 2px; border-radius: 3px; background: var(--hvb-ring);
+      color: var(--secondary-text-color); font-size: 11px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .tmsg {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+      color: var(--secondary-text-color); font-size: 12px;
+    }
     .plot { position: relative; outline: none; border-radius: 4px; }
     .plot:focus-visible { box-shadow: 0 0 0 2px var(--primary-color); }
     .inner { position: absolute; left: 0; right: 0; top: ${PAD_TOP}px; bottom: 0; }
@@ -172,6 +215,7 @@
     .pv { background: var(--hvb-pv); }
     .akku { background: var(--hvb-akku); }
     .vj { background: var(--hvb-vj); }
+    .temp { background: var(--hvb-temp); }
     .haus { background: var(--hvb-bar); }
     .slot.cur .bar { opacity: 0.5; }
     .slot.on .bar { filter: brightness(1.15) saturate(1.1); }
@@ -217,7 +261,7 @@
     .tp .tk { color: var(--primary-text-color); text-align: right; }
     .tp .tq { text-align: right; }
     .tx { margin-top: 3px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; white-space: pre-line; }
-    .ty { margin-top: 4px; font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; }
+    .ty, .tt { margin-top: 4px; font-size: 12px; line-height: 17px; font-variant-numeric: tabular-nums; }
     .tyl { display: flex; align-items: center; gap: 8px; color: var(--primary-text-color); }
     .tyd { padding-left: 18px; color: var(--secondary-text-color); line-height: 16px; white-space: pre-line; }
     .xaxis {
@@ -237,8 +281,17 @@
     .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
     .lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-    .values { margin-top: 6px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; }
-    .values summary { cursor: pointer; }
+    .sw.ln { width: 14px; height: 2px; border-radius: 1px; }
+    .values, .hilfe { margin-top: 6px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; }
+    .values summary, .hilfe summary { cursor: pointer; }
+    .hilfe ul { margin: 6px 0 0; padding-left: 18px; }
+    .hilfe li { margin-bottom: 5px; line-height: 1.45; }
+    .hilfe p { margin: 6px 0 0; }
+    .hilfe b { color: var(--primary-text-color); font-weight: 500; }
+    .tscroll { overflow-x: auto; container-type: inline-size; }
+    @container (max-width: 380px) {
+      .values th, .values td { padding-left: 8px; }
+    }
     .values table { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
     .values th { font-weight: 500; text-align: right; padding: 2px 0 2px 12px; white-space: nowrap; }
     .values th .key { width: 8px; margin-right: 4px; vertical-align: middle; }
@@ -475,6 +528,22 @@
     const n = rough / mag;
     const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
     return { max: Math.ceil(peak / step - 1e-9) * step, step };
+  };
+  // Temperaturachse: runde Schritte (1, 2, 2,5, 5, 10 × 10ⁿ), meist drei Abschnitte, mindestens 4 Grad hoch –
+  // anders als bei kWh nicht ab 0, sondern so, dass die Werte den Streifen gut ausfüllen
+  const tempScale = (lo, hi) => {
+    let a = lo;
+    let b = hi;
+    if (b - a < 4) {
+      const m = (a + b) / 2;
+      a = m - 2;
+      b = m + 2;
+    }
+    const rough = (b - a) / 3;
+    const mag = 10 ** Math.floor(Math.log10(rough));
+    const n = rough / mag;
+    const step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+    return { min: Math.floor(a / step + 1e-9) * step, max: Math.ceil(b / step - 1e-9) * step, step };
   };
   const decimalsOf = (x) => {
     for (let d = 0; d < 4; d += 1) if (Math.abs(Math.round(x * 10 ** d) - x * 10 ** d) < 1e-6) return d;
@@ -1232,6 +1301,13 @@
         if (geraete.some((x) => x.name === name)) throw new Error(`Das Gerät „${name}“ steht doppelt unter 'geraete'.`);
         geraete.push({ name, ids: devIds });
       });
+      const temperatur = typeof cfg.temperatur === "string" ? cfg.temperatur.trim() : "";
+      if (cfg.temperatur !== undefined && cfg.temperatur !== null && typeof cfg.temperatur !== "string") {
+        throw new Error("'temperatur' ist ein Sensor, z. B. sensor.aussentemperatur.");
+      }
+      if (temperatur && !isStatId(temperatur)) {
+        throw new Error(`'temperatur' braucht eine Statistik-ID wie sensor.aussentemperatur – '${temperatur}' passt nicht.`);
+      }
       this._config = {
         ...cfg,
         title: cfg.title === undefined ? "Hausverbrauch" : cfg.title,
@@ -1245,10 +1321,11 @@
         color: typeof cfg.color === "string" && cfg.color.trim() ? cfg.color.trim() : null,
         geraete,
         vorjahr: cfg.vorjahr !== false,
+        temperatur: temperatur || null,
       };
       if (this._config.color) this.style.setProperty("--hausverbrauch-balken-color", this._config.color);
       else this.style.removeProperty("--hausverbrauch-balken-color");
-      [...PARTS.map(([k]) => k), "vorjahr"].forEach((k) => {
+      [...PARTS.map(([k]) => k), "vorjahr", "temperatur"].forEach((k) => {
         const v = typeof colors[k] === "string" ? colors[k].trim() : "";
         if (v) this.style.setProperty(`--hausverbrauch-${k}-color`, v);
         else this.style.removeProperty(`--hausverbrauch-${k}-color`);
@@ -1256,9 +1333,11 @@
       this._range = this._storedRange() || range;
       this._off = this._storedOff();
       this._vj = this._config.vorjahr && this._storedVj();
+      this._temp = this._storedTemp();
       this._built = false;
       this._active = -1;
       this._store = { cur: null, prev: null };
+      this._tempStore = { cur: null, prev: null };
       this._prevDay = null;
       this._sources = null;
       this._data = null;
@@ -1296,7 +1375,7 @@
     }
 
     getCardSize() {
-      return 6;
+      return this._config && this._config.temperatur ? 8 : 6;
     }
 
     getGridOptions() {
@@ -1346,9 +1425,34 @@
       }
     }
 
+    // Temperatur-Streifen an oder aus (Standard: an)
+    _storedTemp() {
+      try {
+        return window.localStorage.getItem(STORE_TEMP) !== "0";
+      } catch (e) {
+        return true;
+      }
+    }
+
     // Vorjahres-Säulen sichtbar: geladen und eingeschaltet
     _pair() {
       return !!(this._data && this._data.vj && this._vj);
+    }
+
+    // Temperatur-Streifen gewünscht (Sensor eingetragen, Schalter an) …
+    _tempWanted() {
+      return !!(this._config && this._config.temperatur && this._temp);
+    }
+
+    // … und sichtbar (geladen)
+    _tempShown() {
+      return !!(this._tempWanted() && this._data && this._data.temp);
+    }
+
+    // Einheit wie in Home Assistant eingestellt (°C oder °F)
+    _tempUnit() {
+      const u = this._hass && this._hass.config && this._hass.config.unit_system && this._hass.config.unit_system.temperature;
+      return u === "°F" || u === "K" ? u : "°C";
     }
 
     _isStale() {
@@ -1589,7 +1693,68 @@
           });
         }
       }
-      this._data = { range, bars, from, today, cutoff, split, off, vj };
+      // Außentemperatur nur mit Sensor und eingeschaltetem Schalter; geht es schief, bleiben die Säulen und der
+      // Streifen sagt es
+      let temp = null;
+      if (this._tempWanted()) {
+        temp = { unit: this._tempUnit(), failed: false };
+        try {
+          await this._loadTemp({ bars, range, from, today, vj, unit: temp.unit });
+        } catch (err) {
+          console.warn(`${TAG}: Temperatur`, err);
+          temp.failed = true;
+          bars.forEach((b) => {
+            b.temp = null;
+            b.prevTemp = null;
+          });
+        }
+      }
+      this._data = { range, bars, from, today, cutoff, split, off, vj, temp };
+    }
+
+    // Außentemperatur je Säule: Mittel, Tiefst- und Höchstwert aus der Langzeitstatistik – Tageswerte bzw. Monatswerte,
+    // der laufende Tag bzw. Monat bis zur letzten vollen Stunde. Neu geholt einmal je Stunde (dann kommt eine Stunde dazu)
+    // oder bei anderem Zeitraum. Mit Vorjahr dazu derselbe Kalendertag bzw. Monat ein Jahr früher (ganzer Tag bzw. Monat).
+    async _loadTemp({ bars, range, from, today, vj, unit }) {
+      const id = this._config.temperatur;
+      const day = range.unit === "day";
+      const keyOf = (d) => (day ? ymd(d) : ym(d));
+      const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+      const get = async (slot, start, end, live) => {
+        const key = [id, unit, range.unit, start.getTime(), live ? "jetzt" : end.getTime()].join("|");
+        const hour = Math.floor(Date.now() / 3600000);
+        const c = this._tempStore[slot];
+        if (c && c.key === key && (!live || c.hour === hour)) return c.map;
+        const res = await this._hass.callWS({
+          type: "recorder/statistics_during_period",
+          start_time: start.toISOString(),
+          end_time: end.toISOString(),
+          statistic_ids: [id],
+          period: day ? "day" : "month",
+          units: { temperature: unit },
+          types: ["mean", "min", "max"],
+        });
+        const map = new Map();
+        ((res && res[id]) || []).forEach((r) => {
+          const mean = num(r.mean);
+          if (mean !== null) map.set(keyOf(new Date(toMs(r.start))), { mean, min: num(r.min), max: num(r.max) });
+        });
+        this._tempStore[slot] = { key, hour, map };
+        return map;
+      };
+      const cur = await get("cur", from, new Date(), true);
+      bars.forEach((b) => {
+        b.temp = cur.get(keyOf(b.date)) || null;
+        b.prevTemp = null;
+      });
+      if (!vj) return;
+      const pFrom = day ? new Date(from.getFullYear() - 1, from.getMonth(), from.getDate()) : addMonths(from, -12);
+      const pEnd = day ? addDays(new Date(today.getFullYear() - 1, today.getMonth(), today.getDate()), 1) : addMonths(today, -11);
+      const prev = await get("prev", pFrom, pEnd, false);
+      bars.forEach((b) => {
+        const d = day ? yearBack(b.date) : new Date(b.date.getFullYear() - 1, b.date.getMonth(), 1);
+        b.prevTemp = (d && prev.get(keyOf(d))) || null;
+      });
     }
 
     // Vorjahr: je Säule derselbe Kalendertag bzw. Monat ein Jahr früher. Der laufende Tag bzw. Monat zählt nur bis
@@ -1689,6 +1854,24 @@
 
     _kwh(v) {
       return this._fmt(v, Math.abs(v) >= 100 ? 0 : 1);
+    }
+
+    // Temperatur mit echtem Minuszeichen: „−1,9“; mit Einheit „−1,9 °C“
+    _tfmt(v, decimals = 1) {
+      const s = this._fmt(Math.abs(v) < 0.05 && decimals === 1 ? 0 : v, decimals);
+      return s.replace(/^-/, "−");
+    }
+
+    _tempText(v) {
+      return `${this._tfmt(v)}${NBSP}${(this._data && this._data.temp && this._data.temp.unit) || this._tempUnit()}`;
+    }
+
+    // Tooltip und Vorlesen: „Außen Ø 3,9 °C“ und „tiefst −0,2 · höchst 7,5 °C“
+    _tempLines(t, current) {
+      if (!t) return { main: "Außen: keine Daten", sub: "" };
+      const unit = (this._data && this._data.temp && this._data.temp.unit) || this._tempUnit();
+      const span = t.min !== null && t.max !== null ? `tiefst ${this._tfmt(t.min)} · höchst ${this._tfmt(t.max)}${NBSP}${unit}` : "";
+      return { main: `Außen Ø ${this._tempText(t.mean)}`, sub: [span, current ? "bis zur letzten vollen Stunde" : ""].filter(Boolean).join(NL) };
     }
 
     _time(date) {
@@ -1791,6 +1974,37 @@
       return this._ctx.measureText(String(text)).width;
     }
 
+    // Zugeklappte Erklärung unter der Karte – was die Karte zeigt und wie sie rechnet
+    _helpHtml() {
+      const cfg = this._config;
+      const st = cfg.temperatur && this._hass && this._hass.states ? this._hass.states[cfg.temperatur] : null;
+      const sensor = esc((st && st.attributes && st.attributes.friendly_name) || cfg.temperatur || "");
+      const items = [
+        "<b>Säulen:</b> Hausverbrauch je Tag (bis 2 Monate) bzw. je Monat (ab 3 Monaten), nach Herkunft aufgeteilt: Netz unten, PV, Akku. Der laufende Tag bzw. Monat ist heller und zählt bis „Stand …“. Über der höchsten und der neuesten Säule steht ihr Wert.",
+        "<b>Zeitraum</b> oben rechts umschalten – die Auswahl merkt sich der Browser, ebenso alle Schalter.",
+      ];
+      if (cfg.geraete.length) {
+        items.push("<b>„ohne …“</b> klammert ein Gerät aus (z. B. Auto laden). Es bekommt den Strommix des Hauses in derselben Stunde, in der Monatsansicht am selben Tag (deshalb dort „≈“).");
+      }
+      if (cfg.vorjahr) {
+        items.push("<b>„Vorjahr“</b> zeigt links neben jeder Säule grau den gleichen Kalendertag bzw. Monat ein Jahr früher; beim laufenden Tag bzw. Monat nur bis zur gleichen Uhrzeit. Unter „Werte“ stehen dann Vorjahr und Änderung.");
+      }
+      if (cfg.temperatur) {
+        items.push(
+          `<b>Außentemperatur (neu in 1.7):</b> Der Streifen unter den Säulen zeigt genau unter jeder Säule das Tagesmittel (Monatsansicht: Monatsmittel) von „${sensor}“ – mit eigener Achse in Grad. So siehst du, ob ein hoher Verbrauch auf kalte Tage fiel (Heizung, Wärmepumpe). `
+            + "Beschriftet sind der neueste und der kälteste Wert, die Legende nennt das Mittel des Zeitraums (ohne den laufenden Tag bzw. Monat). "
+            + "Antippen einer Säule oder des Streifens zeigt Mittel, Tiefst- und Höchstwert; unter „Werte“ steht das Mittel in der Spalte „°C“. "
+            + "Mit „Vorjahr“ zeigt eine graue Linie die Temperatur am selben Tag bzw. im selben Monat ein Jahr früher (der Tooltip nennt sie beim Vorjahr). "
+            + "Der laufende Tag bzw. Monat zählt bis zur letzten vollen Stunde. Der Schalter „Temperatur“ blendet den Streifen aus.",
+        );
+      }
+      items.push(
+        "<b>Datenlücken:</b> Tage ohne Werte bleiben leer. Holen die Zähler danach alles auf einmal nach, wird das gleichmäßig auf die Lücke verteilt (schraffiert, „≈“). Einzelne Ausreißer werden gekürzt gezeichnet und tragen ihren Wert.",
+        "<b>Antippen</b> einer Säule zeigt ihre Werte als Zettel zum Markieren und Kopieren; er bleibt stehen, bis du daneben tippst. Mit der Maus reicht Darüberfahren.",
+      );
+      return `<ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul><p>peBs Hausverbrauch-Balken ${VERSION}</p>`;
+    }
+
     _build() {
       const cfg = this._config;
       const toggle =
@@ -1808,7 +2022,11 @@
       const vjHtml = cfg.vorjahr
         ? `<button type="button" class="chip" data-vj aria-pressed="false" title="Verbrauch im gleichen Zeitraum ein Jahr früher neben jeder Säule zeigen">Vorjahr</button>`
         : "";
-      const controls = toggle || chips || vjHtml ? `<div class="controls">${vjHtml}${chips}${toggle}</div>` : "";
+      const tempHtml = cfg.temperatur
+        ? `<button type="button" class="chip" data-temp aria-pressed="false" title="Außentemperatur je Tag bzw. Monat unter den Säulen zeigen">Temperatur</button>`
+        : "";
+      const controls =
+        toggle || chips || vjHtml || tempHtml ? `<div class="controls">${vjHtml}${tempHtml}${chips}${toggle}</div>` : "";
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
         <ha-card>
@@ -1826,7 +2044,15 @@
                 <div class="yaxis"><span class="unit">kWh</span><div class="yticks"></div></div>
                 <div class="plot" tabindex="0" role="group">
                   <div class="inner"><div class="grid"></div><div class="bars"></div></div>
-                  <div class="tip" hidden><div class="tv"></div><div class="tl"></div><div class="tp"></div><div class="tx"></div><div class="ty" hidden><div class="tyl"><i class="key vj"></i><span></span></div><div class="tyd"></div></div></div>
+                  <div class="tip" hidden><div class="tv"></div><div class="tl"></div><div class="tp"></div><div class="tx"></div><div class="tt" hidden><div class="tyl"><i class="key temp"></i><span></span></div><div class="tyd"></div></div><div class="ty" hidden><div class="tyl"><i class="key vj"></i><span></span></div><div class="tyd"></div></div></div>
+                </div>
+              </div>
+              <div class="twrap" hidden>
+                <div class="tyaxis"><div class="tticks"></div></div>
+                <div class="tplot">
+                  <div class="tcols"></div>
+                  <div class="tinner"><div class="tgrid"></div><svg class="tsvg" aria-hidden="true" focusable="false"></svg><span class="tlbl" data-k="ende" hidden></span><span class="tlbl" data-k="kalt" hidden></span></div>
+                  <div class="tmsg" hidden></div>
                 </div>
               </div>
               <div class="xaxis"></div>
@@ -1834,7 +2060,8 @@
                 <div class="legend"></div>
                 <span class="stamp"></span>
               </div>
-              <details class="values"><summary>Werte</summary><table><thead></thead><tbody></tbody></table></details>
+              <details class="values"><summary>Werte</summary><div class="tscroll"><table><thead></thead><tbody></tbody></table></div></details>
+              <details class="hilfe"><summary>So liest du die Karte</summary>${this._helpHtml()}</details>
               <div class="live" aria-live="polite"></div>
             </div>
           </div>
@@ -1888,6 +2115,44 @@
           if (this._vj && !(this._data && this._data.vj)) this._refresh();
         });
       }
+
+      const tChip = root.querySelector(".chip[data-temp]");
+      if (tChip) {
+        tChip.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          this._temp = !this._temp;
+          try {
+            window.localStorage.setItem(STORE_TEMP, this._temp ? "1" : "0");
+          } catch (e) {
+            /* ohne Speicher gilt die Auswahl bis zum Neuladen */
+          }
+          this._render();
+          // Ausschalten wirkt sofort; zum Einschalten fehlen eventuell noch die Temperaturen
+          if (this._temp && !(this._data && this._data.temp)) this._refresh();
+        });
+      }
+
+      // Temperatur-Streifen: Antippen wählt die Säule darüber (wie ein Tipp auf die Säule)
+      const tcols = root.querySelector(".tcols");
+      tcols.addEventListener("pointerdown", (ev) => {
+        this._pointer = ev.pointerType;
+      });
+      tcols.addEventListener("pointermove", (ev) => {
+        if (ev.pointerType !== "mouse") return;
+        const col = ev.target.closest(".tslot");
+        if (col && !col.classList.contains("none")) this._setActive(Number(col.dataset.i));
+      });
+      tcols.addEventListener("pointerleave", (ev) => {
+        if (ev.pointerType === "mouse") this._setActive(-1);
+      });
+      tcols.addEventListener("click", (ev) => {
+        const col = ev.target.closest(".tslot");
+        if (!col) return;
+        const i = Number(col.dataset.i);
+        if (this._pointer !== "mouse") this._setActive(this._active === i || col.classList.contains("none") ? -1 : i);
+        const tip = this.shadowRoot.querySelector(".tip");
+        if (tip && !tip.hidden && this._active === i) this._mk.zeigen({ text: tip.innerText.trim() }, ev, col);
+      });
 
       const plot = root.querySelector(".plot");
       const bars = root.querySelector(".bars");
@@ -1953,6 +2218,11 @@
         vjChip.classList.toggle("on", this._vj);
         vjChip.setAttribute("aria-pressed", String(this._vj));
       }
+      const tChip = root.querySelector(".chip[data-temp]");
+      if (tChip) {
+        tChip.classList.toggle("on", this._temp);
+        tChip.setAttribute("aria-pressed", String(this._temp));
+      }
 
       const msg = root.querySelector(".msg");
       const chart = root.querySelector(".chart");
@@ -1972,7 +2242,10 @@
       const offNow = this._config.geraete.map((g) => g.name).filter((n) => this._off.has(n));
       chart.classList.toggle(
         "loading",
-        data.range.key !== this._range.key || data.off.join("|") !== offNow.join("|") || (this._vj && !data.vj),
+        data.range.key !== this._range.key ||
+          data.off.join("|") !== offNow.join("|") ||
+          (this._vj && !data.vj) ||
+          (this._tempWanted() && !data.temp),
       );
       // Vorjahr: geladen und eingeschaltet – beim Ausschalten verschwindet es sofort
       const pair = this._pair();
@@ -2036,7 +2309,48 @@
       root.querySelector(".yticks").innerHTML = ticks
         .map((t, k) => `<span style="bottom:${(k / steps) * 100}%">${t}</span>`)
         .join("");
-      this._gutter = Math.ceil(Math.max(this._textW("kWh"), ...ticks.map((t) => this._textW(t))) + 10);
+
+      // Außentemperatur: eigener Streifen mit eigener Achse in Grad (keine zweite Achse im Säulendiagramm)
+      const tShow = this._tempShown();
+      root.querySelector(".twrap").hidden = !tShow;
+      this._tscale = null;
+      let tLabels = [];
+      if (tShow) {
+        const tv = [];
+        bars.forEach((b) => {
+          if (b.temp) tv.push(b.temp.mean);
+          if (pair && b.prevTemp) tv.push(b.prevTemp.mean);
+        });
+        const tmsg = root.querySelector(".tmsg");
+        tmsg.hidden = tv.length > 0;
+        tmsg.textContent = data.temp.failed ? "Temperatur konnte nicht geladen werden" : "keine Temperaturdaten im Zeitraum";
+        let tTicks = [];
+        if (tv.length) {
+          const ts = tempScale(Math.min(...tv), Math.max(...tv));
+          this._tscale = ts;
+          const tSteps = Math.max(1, Math.round((ts.max - ts.min) / ts.step));
+          const tDec = decimalsOf(ts.step);
+          // bei mehr als drei Abschnitten nur jede zweite Zahl (sonst stoßen sie im schmalen Streifen an)
+          const every = tSteps > 3 ? 2 : 1;
+          tTicks = Array.from({ length: tSteps + 1 }, (_, k) => {
+            const v = ts.min + k * ts.step;
+            const label = Math.round(v / ts.step) % every === 0 ? `${this._tfmt(v, tDec)}°` : "";
+            return { v, pct: (k / tSteps) * 100, label };
+          });
+          tLabels = tTicks.map((t) => t.label).filter(Boolean);
+        }
+        root.querySelector(".tgrid").innerHTML = tTicks
+          .map((t) => `<div class="gl${Math.abs(t.v) < 1e-9 ? " base" : ""}" style="bottom:${t.pct}%"></div>`)
+          .join("");
+        root.querySelector(".tticks").innerHTML = tTicks
+          .filter((t) => t.label)
+          .map((t) => `<span style="bottom:${t.pct}%">${t.label}</span>`)
+          .join("");
+      }
+
+      this._gutter = Math.ceil(
+        Math.max(this._textW("kWh"), ...ticks.map((t) => this._textW(t)), ...tLabels.map((t) => this._textW(t))) + 10,
+      );
       chart.style.setProperty("--gutter", `${this._gutter}px`);
 
       // Säulen – neue Säulen wachsen beim ersten Zeichnen aus 0 heraus
@@ -2051,6 +2365,13 @@
         xEl.innerHTML = bars.map(() => `<div class="xl"><span class="t"></span><span class="b"></span></div>`).join("");
         void barsEl.offsetWidth;
       }
+      const tcolsEl = root.querySelector(".tcols");
+      if (tcolsEl.children.length !== n) {
+        tcolsEl.innerHTML = bars.map((_, i) => `<div class="tslot" data-i="${i}"></div>`).join("");
+      }
+      [...tcolsEl.children].forEach((col, i) => {
+        col.classList.toggle("none", bars[i].value === null && !(tShow && bars[i].temp));
+      });
       if (this._active >= n) this._active = -1;
       [...barsEl.children].forEach((slot, i) => {
         const b = bars[i];
@@ -2075,6 +2396,7 @@
         if (b.parts && b.value > 0) label += ` (${b.approx ? "ungefähr " : ""}${this._partsText(b.parts)})`;
         if (data.off.length && b.value !== null) label += `, ohne ${data.off.join(", ")}: ${this._kwh(b.ohne)} kWh`;
         if (p) label += `, Vorjahr ${p.value === null ? (p.gap ? "Datenlücke" : "keine Daten") : `${this._kwh(p.value)} kWh`}`;
+        if (tShow) label += b.temp ? `, Außen Ø ${this._tempText(b.temp.mean)}` : ", Außentemperatur keine Daten";
         slot.setAttribute("aria-label", label);
       });
       root.querySelector(".plot").setAttribute(
@@ -2110,6 +2432,19 @@
         item.title = title;
         legend.appendChild(item);
       };
+      // Außentemperatur: Mittel der abgeschlossenen Tage bzw. Monate – wie das Ø beim Verbrauch
+      if (tShow) {
+        const tDone = bars.filter((b) => b.temp && !b.current);
+        const tUse = tDone.length ? tDone : bars.filter((b) => b.temp);
+        if (tUse.length) {
+          const tAvg = tUse.reduce((a, b) => a + b.temp.mean, 0) / tUse.length;
+          swatch(
+            "ln temp",
+            `Außen Ø ${this._tempText(tAvg)}`,
+            `Außentemperatur: Mittel der ${tDone.length ? "abgeschlossenen " : ""}${day ? "Tage" : "Monate"} im Zeitraum`,
+          );
+        }
+      }
       if (pair) {
         if (!data.split) swatch("haus", "Verbrauch", "Verbrauch im Zeitraum");
         const unit = day ? "Tag" : "Monat";
@@ -2139,6 +2474,16 @@
         th.prepend(key);
         tr.append(th, cell("th", "±"));
       };
+      // Spalte Außentemperatur (Mittel) ganz rechts – kurz „°C“ mit der roten Linie davor, damit sie aufs Handy passt
+      const tHead = (tr) => {
+        if (!tShow) return;
+        const th = cell("th", data.temp.unit);
+        const key = document.createElement("i");
+        key.className = "key temp";
+        th.prepend(key);
+        th.title = "Außentemperatur, Mittel";
+        tr.appendChild(th);
+      };
       if (data.split && !pair) {
         const tr = document.createElement("tr");
         tr.appendChild(cell("th", ""));
@@ -2151,13 +2496,15 @@
         });
         tr.appendChild(cell("th", "Σ kWh"));
         if (data.off.length) tr.appendChild(cell("th", data.off.length === 1 ? data.off[0] : "Geräte"));
+        tHead(tr);
         thead.appendChild(tr);
-      } else if (data.off.length || pair) {
+      } else if (data.off.length || pair || tShow) {
         // Mit Vorjahr ohne Aufteilung, damit die Tabelle auch auf dem Handy in die Karte passt
         const tr = document.createElement("tr");
         tr.append(cell("th", ""), cell("th", "kWh"));
         if (data.off.length) tr.appendChild(cell("th", data.off.length === 1 ? data.off[0] : "Geräte"));
         vjHead(tr);
+        tHead(tr);
         thead.appendChild(tr);
       }
       bars
@@ -2175,7 +2522,7 @@
           } else if (pair) {
             tr.appendChild(cell("td", b.value === null ? "–" : `${sumPre}${this._kwh(b.value)}`, "sum"));
           } else {
-            tr.appendChild(cell("td", b.value === null ? "–" : `${this._kwh(b.value)}${data.off.length ? "" : " kWh"}`));
+            tr.appendChild(cell("td", b.value === null ? "–" : `${this._kwh(b.value)}${data.off.length || tShow ? "" : " kWh"}`));
           }
           if (data.off.length) tr.appendChild(cell("td", b.value === null ? "–" : this._kwh(b.ohne)));
           if (pair) {
@@ -2184,6 +2531,7 @@
             tr.appendChild(cell("td", has ? `${p.approx ? "≈" : ""}${this._kwh(p.value)}` : "–"));
             tr.appendChild(cell("td", has && b.value !== null ? this._delta(b.value, p.value) || "–" : "–"));
           }
+          if (tShow) tr.appendChild(cell("td", b.temp ? this._tfmt(b.temp.mean) : "–"));
           tbody.appendChild(tr);
         });
 
@@ -2289,7 +2637,134 @@
         lbl.hidden = clash;
       });
 
+      this._drawTemp();
       this._placeTip();
+    }
+
+    // Temperatur-Linie in Pixeln, Spalten wie bei den Säulen: ein Punkt je Säule in ihrer Mitte, Lücken unterbrechen die
+    // Linie. Punkte nur, wo Platz ist (sonst nur der gewählte und einzelne ohne Nachbarn). Beschriftet werden der neueste
+    // und der kälteste Wert – nur wo die Zahl weder die Linie noch die andere Zahl trifft (die neueste notfalls trotzdem).
+    _drawTemp() {
+      const root = this.shadowRoot;
+      const svg = root.querySelector(".tsvg");
+      const inner = root.querySelector(".tinner");
+      const lbls = {};
+      root.querySelectorAll(".tlbl").forEach((l) => {
+        lbls[l.dataset.k] = l;
+      });
+      const hideLabels = () => Object.values(lbls).forEach((l) => {
+        l.hidden = true;
+      });
+      if (!svg || !inner) return;
+      if (!this._tempShown() || !this._tscale) {
+        svg.innerHTML = "";
+        hideLabels();
+        return;
+      }
+      const W = inner.clientWidth;
+      const H = inner.clientHeight;
+      if (!W || !H) return;
+      const bars = this._data.bars;
+      const n = bars.length;
+      const slot = W / n;
+      const { min, max } = this._tscale;
+      const yOf = (v) => H - ((v - min) / (max - min || 1)) * H;
+      const xOf = (i) => (i + 0.5) * slot;
+      const pair = this._pair();
+      const getT = (b) => b.temp;
+      const getP = (b) => b.prevTemp;
+      const line = (get) => {
+        let d = "";
+        let open = false;
+        bars.forEach((b, i) => {
+          const t = get(b);
+          if (!t) {
+            open = false;
+            return;
+          }
+          d += `${open ? "L" : "M"}${xOf(i).toFixed(1)} ${yOf(t.mean).toFixed(1)}`;
+          open = true;
+        });
+        return d;
+      };
+      const solo = (get, i) => !(i > 0 && get(bars[i - 1])) && !(i < n - 1 && get(bars[i + 1]));
+      const dots = (get, vj) =>
+        bars
+          .map((b, i) => {
+            const t = get(b);
+            if (!t) return "";
+            const on = i === this._active;
+            const cls = [vj ? "vj" : "t", !vj && b.current ? "cur" : "", solo(get, i) ? "solo" : "", on ? "on" : ""];
+            const r = vj ? (on ? 4 : 3) : on ? 5.5 : 4;
+            return `<circle class="${cls.filter(Boolean).join(" ")}" data-i="${i}" cx="${xOf(i).toFixed(1)}" cy="${yOf(t.mean).toFixed(1)}" r="${r}"/>`;
+          })
+          .join("");
+      svg.classList.toggle("dense", slot < 16);
+      svg.innerHTML =
+        (pair ? `<path class="tvj" d="${line(getP)}"/>` : "") +
+        `<path class="tln" d="${line(getT)}"/>` +
+        (pair ? dots(getP, true) : "") +
+        dots(getT, false);
+
+      // Beschriftung: Stellen, an denen die Zahl Platz hat und keine Linie trifft
+      const segs = [];
+      const addSegs = (get) =>
+        bars.forEach((b, i) => {
+          const a = get(b);
+          const c = i < n - 1 ? get(bars[i + 1]) : null;
+          if (a && c) segs.push([xOf(i), yOf(a.mean), xOf(i + 1), yOf(c.mean)]);
+        });
+      addSegs(getT);
+      if (pair) addSegs(getP);
+      const hitsLine = (r) =>
+        segs.some(([x1, y1, x2, y2]) => {
+          if (Math.max(x1, x2) < r.l || Math.min(x1, x2) > r.r || Math.max(y1, y2) < r.t || Math.min(y1, y2) > r.b) return false;
+          const k = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 2));
+          for (let s = 0; s <= k; s += 1) {
+            const x = x1 + ((x2 - x1) * s) / k;
+            const y = y1 + ((y2 - y1) * s) / k;
+            if (x >= r.l && x <= r.r && y >= r.t && y <= r.b) return true;
+          }
+          return false;
+        });
+      const LH = 14;
+      const spots = (i, w, order) => {
+        const x = xOf(i);
+        const y = yOf(bars[i].temp.mean);
+        const mid = Math.max(0, Math.min(W - w, x - w / 2));
+        const at = { oben: [mid, y - 7 - LH], unten: [mid, y + 7], rechts: [x + 8, y - LH / 2], links: [x - 8 - w, y - LH / 2] };
+        return order
+          .map((k) => ({ l: at[k][0], t: at[k][1], r: at[k][0] + w, b: at[k][1] + LH }))
+          .filter((p) => p.l >= 0 && p.r <= W && p.t >= -TEMP_PAD && p.b <= H + TEMP_PAD);
+      };
+      const meet = (a, b) => !!(a && b && a.l < b.r + 3 && b.l < a.r + 3 && a.t < b.b + 1 && b.t < a.b + 1);
+      const put = (lbl, p, text) => {
+        lbl.textContent = text;
+        lbl.style.left = `${p.l}px`;
+        lbl.style.top = `${p.t}px`;
+        lbl.hidden = false;
+      };
+      hideLabels();
+      const idx = bars.map((b, i) => (b.temp ? i : -1)).filter((i) => i >= 0);
+      if (!idx.length || n < 2) return;
+      const last = idx[idx.length - 1];
+      let cold = idx[0];
+      idx.forEach((i) => {
+        if (bars[i].temp.mean <= bars[cold].temp.mean) cold = i;
+      });
+      const label = (i) => `${this._tfmt(bars[i].temp.mean)}°`;
+      // neueste Zahl: am liebsten über dem Punkt, sonst darunter oder links davon – wo sie keine Linie trifft
+      const endText = label(last);
+      const endSpots = spots(last, this._textW(endText) + 4, ["oben", "unten", "links"]);
+      const endAt = endSpots.find((p) => !hitsLine(p)) || endSpots[0];
+      if (endAt) put(lbls.ende, endAt, endText);
+      if (cold !== last) {
+        const coldText = label(cold);
+        const coldAt = spots(cold, this._textW(coldText) + 4, ["unten", "rechts", "links", "oben"]).find(
+          (p) => !hitsLine(p) && !meet(p, endAt),
+        );
+        if (coldAt) put(lbls.kalt, coldAt, coldText);
+      }
     }
 
     _setActive(i) {
@@ -2304,6 +2779,12 @@
       const root = this.shadowRoot;
       if (!this._data) return;
       root.querySelectorAll(".bars .slot").forEach((s, i) => s.classList.toggle("on", i === this._active));
+      root.querySelectorAll(".tcols .tslot").forEach((s, i) => s.classList.toggle("on", i === this._active));
+      root.querySelectorAll(".tsvg circle").forEach((c) => {
+        const on = Number(c.dataset.i) === this._active;
+        c.classList.toggle("on", on);
+        c.setAttribute("r", c.classList.contains("vj") ? (on ? "4" : "3") : on ? "5.5" : "4");
+      });
       const tip = root.querySelector(".tip");
       if (this._active < 0) {
         tip.hidden = true;
@@ -2345,7 +2826,20 @@
       notes.push(...this._dataNotes(b));
       tx.hidden = !notes.length;
       tx.textContent = notes.join(NL);
-      // Vorjahr: Wert und Änderung, darunter der Vergleichszeitraum
+      // Außentemperatur: Mittel, darunter Tiefst- und Höchstwert
+      const tt = tip.querySelector(".tt");
+      const tShow = this._tempShown();
+      let tText = "";
+      if (tShow) {
+        const tl = this._tempLines(b.temp, b.current);
+        tText = tl.main;
+        tt.querySelector(".tyl span").textContent = tl.main;
+        const tyd = tt.querySelector(".tyd");
+        tyd.textContent = tl.sub;
+        tyd.hidden = !tl.sub;
+      }
+      tt.hidden = !tShow;
+      // Vorjahr: Wert und Änderung, darunter der Vergleichszeitraum (und seine Außentemperatur)
       const ty = tip.querySelector(".ty");
       const p = this._pair() ? b.prev : null;
       let vjText = "";
@@ -2356,12 +2850,17 @@
             ? `Vorjahr: ${p.gap ? "Datenlücke" : "keine Daten"}`
             : `Vorjahr ${p.approx ? `≈${NBSP}` : ""}${this._kwh(p.value)} kWh${delta ? ` · ${delta}` : ""}`;
         ty.querySelector(".tyl span").textContent = vjText;
-        ty.querySelector(".tyd").textContent = this._prevTitle(b);
+        let pt = this._prevTitle(b);
+        if (tShow) {
+          const whole = b.current && b.prevTemp ? ` (ganzer ${this._data.range.unit === "day" ? "Tag" : "Monat"})` : "";
+          pt += `${NL}${this._tempLines(b.prevTemp, false).main}${whole}`;
+        }
+        ty.querySelector(".tyd").textContent = pt;
       }
       ty.hidden = !p;
       tip.hidden = false;
       root.querySelector(".live").textContent =
-        `${this._barTitle(b)}: ${value}${tp.hidden ? "" : ` (${this._partsText(b.parts)})`}${vjText ? `, ${vjText}` : ""}`;
+        `${this._barTitle(b)}: ${value}${tp.hidden ? "" : ` (${this._partsText(b.parts)})`}${tText ? `, ${tText}` : ""}${vjText ? `, ${vjText}` : ""}`;
       this._placeTip();
     }
 
@@ -2422,6 +2921,7 @@
     { name: "split", selector: { boolean: {} } },
     { name: "geraete", selector: { object: {} } },
     { name: "vorjahr", selector: { boolean: {} } },
+    { name: "temperatur", selector: { entity: { filter: { domain: "sensor", device_class: "temperature" } } } },
     { name: "color", selector: { text: {} } },
   ];
   const EDITOR_LABELS = {
@@ -2435,6 +2935,7 @@
     split: "Nach Netz, PV und Akku aufteilen",
     geraete: "Geräte zum Ausklammern",
     vorjahr: "Schalter „Vorjahr“ zeigen",
+    temperatur: "Außentemperatur (Sensor)",
     color: "Säulenfarbe ohne Aufteilung",
   };
   const EDITOR_HELPERS = {
@@ -2446,6 +2947,7 @@
     akku: "Zum Beispiel der Zähler der Akku-Entladung; leer = nur Netz und PV.",
     geraete: "Liste mit name und entity, z. B. „- name: Auto laden“ und darunter „entity: sensor.wallbox_energie“. Je Gerät gibt es einen Schalter „ohne …“.",
     vorjahr: "Zeigt auf Wunsch neben jeder Säule grau den Verbrauch im gleichen Zeitraum ein Jahr früher.",
+    temperatur: "Optional, z. B. der Außenfühler der Wärmepumpe. Zeigt unter den Säulen das Tages- bzw. Monatsmittel (mit Schalter „Temperatur“); der Sensor braucht Langzeitstatistik.",
     color: "Zum Beispiel #6250d6 – leer lassen für die Standardfarbe.",
   };
 
@@ -2482,6 +2984,7 @@
         split: c.split !== false,
         geraete: Array.isArray(c.geraete) ? c.geraete : [],
         vorjahr: c.vorjahr !== false,
+        temperatur: typeof c.temperatur === "string" ? c.temperatur : "",
         color: c.color || "",
       };
     }
@@ -2498,6 +3001,7 @@
       if (config.split !== false) delete config.split;
       if (!Array.isArray(config.geraete) || !config.geraete.length) delete config.geraete;
       if (config.vorjahr !== false) delete config.vorjahr;
+      if (!config.temperatur) delete config.temperatur;
       if (!config.color) delete config.color;
       this._config = config;
       this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
@@ -2510,7 +3014,7 @@
   window.customCards.push({
     type: TAG,
     name: "peBs Hausverbrauch als Säulen",
-    description: "Gesamter Stromverbrauch je Tag oder Monat, aufgeteilt nach Netz, PV und Akku – umschaltbar von 14 Tagen bis 12 Monate, einzelne Geräte (z. B. Auto laden) abschaltbar, auf Wunsch mit dem Vorjahr daneben.",
+    description: "Gesamter Stromverbrauch je Tag oder Monat, aufgeteilt nach Netz, PV und Akku – umschaltbar von 14 Tagen bis 12 Monate, einzelne Geräte (z. B. Auto laden) abschaltbar, auf Wunsch mit dem Vorjahr daneben und der Außentemperatur darunter.",
   });
   console.info(`%c HAUSVERBRAUCH-BALKEN-CARD %c ${VERSION} `, "color:#fff;background:#6250d6;font-weight:600", "color:#6250d6");
 })();
