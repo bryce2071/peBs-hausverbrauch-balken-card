@@ -40,9 +40,9 @@
 | Auswahl und Tooltip | `_setActive()`, `_paintActive()`, `_placeTip()` |
 | Erklärung in der Karte | `_helpHtml()` – bei jeder neuen Funktion mitpflegen und mit „neu in x.y“ markieren |
 
-## Einsatz bei Pit
+## Einsatz in Home Assistant
 
-- Dashboard `pits-energie-dasboard`, Tab `stromverbrauch`, Karte „Hausverbrauch“ (24 Spalten breit), mit
+- Sein Energie-Dashboard (`url_path` endet auf `-energie-dasboard`), Tab `stromverbrauch`, Karte „Hausverbrauch“ (24 Spalten breit), mit
   `temperatur: sensor.wp_outdoor_temperature` (Außenfühler der Wärmepumpe, Langzeitstatistik seit Oktober 2024).
 - Marketplace: Repository-ID `1472236844`, installiert unter `www/community/hausverbrauch-balken-card/`.
 
