@@ -1,5 +1,59 @@
 # Hinweise für Claude
 
+## Was die Karte kann (Stand 1.7.1)
+
+- **Säulen:** Hausverbrauch je Tag (bis 2 Monate, „1 Monat“ = 30 Tage) bzw. je Monat (ab 3 Monaten) aus der
+  Langzeitstatistik: Verbrauch = `plus` − `minus` (ohne Angabe aus den Energie-Einstellungen von HA, `energy/get_prefs`).
+  Mit `netz`/`akku` aufgeteilt nach Netz (unten), PV, Akku – PV = Haus − Netz − Akku. Der laufende Tag bzw. Monat ist
+  heller. Wert über der höchsten und der neuesten Säule; Untertitel mit Σ und Ø (Ø ohne den laufenden Tag bzw. Monat).
+- **Zeitraum-Umschalter** (`ranges`); Auswahl und alle Schalter merkt sich jedes Gerät (`localStorage`).
+- **„ohne …“** (`geraete`): Gerät ausklammern; es bekommt den Strommix seiner Stunde (Tagesansicht) bzw. seines Tages
+  (Monatsansicht, „≈“).
+- **„Vorjahr“** (`vorjahr`, Schalter vorhanden, Standard aus): graue Säule links daneben, gleicher Kalendertag bzw.
+  Monat ein Jahr früher; beim laufenden Tag bzw. Monat nur bis zur gleichen Uhrzeit. Tabelle dann mit Vorjahr und ±.
+- **Außentemperatur** (`temperatur`, ab 1.7.0): eigener Streifen unter den Säulen mit eigener Achse in Grad – bewusst
+  keine zweite Achse im Säulendiagramm. Je Säule das Tages- bzw. Monatsmittel aus der Langzeitstatistik
+  (`mean`/`min`/`max`), Einheit aus `hass.config.unit_system`; laufender Tag bzw. Monat bis zur letzten vollen Stunde,
+  neu geholt einmal je Stunde. Beschriftet: neuester und kältester Wert (nur wo die Zahl keine Linie trifft); Legende:
+  Ø der abgeschlossenen Tage bzw. Monate; Tooltip: Ø, tiefst, höchst; mit „Vorjahr“ graue Linie und Vorjahres-Ø im
+  Tooltip; Tabellenspalte „°C“; Schalter „Temperatur“ (Standard an); Lücken unterbrechen die Linie, einzelne Punkte
+  bleiben sichtbar; Antippen des Streifens wählt die Säule darüber.
+- **Datenlücken und Ausreißer:** Tage unter 1 kWh (`GAP_KWH`) gelten als Lücke; holt der Zähler danach auf, wird das
+  gleichmäßig auf die Lücke verteilt (schraffiert, „≈“, `LOOKBACK` 62 Tage). Werte über dem Vierfachen des Medians
+  (`OUTLIER`) bestimmen die Achse nicht und werden gekürzt mit ihrem Wert gezeichnet.
+- **„Werte“** (zugeklappte Tabelle; auf schmalen Karten engere Spalten, sonst waagerecht scrollbar) und **„So liest du
+  die Karte“** (zugeklappte Erklärung, ab 1.7.0).
+- **Markieren und Zettel** (`PebsMarkieren`): Text markierbar; Antippen einer Säule oder des Streifens zeigt den
+  Tooltip-Text als Zettel zum Kopieren. **Position halten** (`PebsPosition`): siehe unten.
+- Aktualisiert sich kurz nach jedem 5-Minuten-Raster (20 s danach, dann sind die neuen Statistiken geschrieben).
+  Bearbeiten-Dialog für alle Optionen außer `colors`.
+
+## Aufbau (`hausverbrauch-balken-card.js`)
+
+| Thema | Stelle |
+|---|---|
+| Einstellungen prüfen | `setConfig()`; Editor `HausverbrauchBalkenCardEditor` (`SCHEMA`, Beschriftungen, `_changed()`) |
+| Daten holen | `_load()` → `_days()`/`_stats()`; Vorjahr `_loadPrev()`; Temperatur `_loadTemp()` (Zwischenspeicher `_tempStore`) |
+| Gerüst, Schalter, Ereignisse | `_build()` (Markup samt Temperatur-Streifen `.twrap`) |
+| Säulen, Achsen, Legende, Tabelle | `_render()`; Temperaturachse `tempScale()` |
+| Pixel-Lage, Beschriftungen, Temperatur-Linie | `_layout()` → `_drawTemp()` (SVG `.tsvg`) |
+| Auswahl und Tooltip | `_setActive()`, `_paintActive()`, `_placeTip()` |
+| Erklärung in der Karte | `_helpHtml()` – bei jeder neuen Funktion mitpflegen und mit „neu in x.y“ markieren |
+
+## Einsatz bei Pit
+
+- Dashboard `pits-energie-dasboard`, Tab `stromverbrauch`, Karte „Hausverbrauch“ (24 Spalten breit), mit
+  `temperatur: sensor.wp_outdoor_temperature` (Außenfühler der Wärmepumpe, Langzeitstatistik seit Oktober 2024).
+- Marketplace: Repository-ID `1472236844`, installiert unter `www/community/hausverbrauch-balken-card/`.
+
+## Testen
+
+- Bewährt: die Karte headless in Chrome (Playwright) mit nachgebautem `hass` laden; `callWS` beantwortet
+  `recorder/statistics_during_period` aus echten Statistiken (aus HA mit `ha_get_history`, `source: statistics` – je
+  Abruf höchstens zwei Zähler über zwei Jahre, sonst Zeitüberschreitung). Uhr mit `page.clock.setFixedTime`,
+  `timezoneId: "Europe/Berlin"`, Seite über `page.route` ausliefern (sonst kein `localStorage`). Breiten 680 px und
+  360 px (Handy), hell und dunkel, mit und ohne „Vorjahr“ prüfen.
+
 ## Versionsnummern und Releases
 
 - Jede Änderung an `hausverbrauch-balken-card.js` bekommt eine neue Versionsnummer `x.y.z`: Fehlerbehebung → z, neue Funktion → y, große Umstellung → x.
