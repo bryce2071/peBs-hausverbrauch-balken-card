@@ -19,7 +19,7 @@ battery; optional switches to exclude big consumers such as EV charging. German 
 ## Installation
 
 1. **Einstellungen → Marketplace → Über Link hinzufügen** und
-   `https://github.com/bryce2071/peBs-hausverbrauch-balken-card` eintragen (Typ *Dashboard*), dann
+   `https://github.com/bryce2071/peBs-ha-hausverbrauch-balken-card` eintragen (Typ *Dashboard*), dann
    **peBs Hausverbrauch-Balken** herunterladen. Die Ressource trägt der Marketplace selbst ein.
 2. Browser bzw. App einmal neu laden. Danach steht die Karte in der Kartenauswahl.
 
