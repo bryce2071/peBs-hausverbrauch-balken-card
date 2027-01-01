@@ -104,7 +104,7 @@ Bis 2 Monate zeigt die Karte Tage (1 Monat = 30 Tage), ab 3 Monaten Monate.
 
 ## Erklärung in der Karte
 
-Unter „So liest du die Karte“ (zugeklappt) erklärt die Karte selbst, was sie zeigt und wie sie rechnet –
+Hinter dem kleinen grünen Fragezeichen rechts neben der Überschrift („So liest du die Karte“, seit 1.8.0) erklärt die Karte selbst, was sie zeigt und wie sie rechnet –
 neue Funktionen sind dort mit „neu in …“ markiert.
 
 ## Markieren und kopieren

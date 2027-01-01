@@ -60,7 +60,7 @@
 (() => {
   const TAG = "hausverbrauch-balken-card";
   const EDITOR_TAG = `${TAG}-editor`;
-  const VERSION = "1.7.3";
+  const VERSION = "1.8.0";
   if (customElements.get(TAG)) return;
 
   const DEFAULT_RANGE = "14d";
@@ -282,12 +282,23 @@
     .lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
     .sw.ln { width: 14px; height: 2px; border-radius: 1px; }
-    .values, .hilfe { margin-top: 6px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; }
-    .values summary, .hilfe summary { cursor: pointer; }
-    .hilfe ul { margin: 6px 0 0; padding-left: 18px; }
-    .hilfe li { margin-bottom: 5px; line-height: 1.45; }
-    .hilfe p { margin: 6px 0 0; }
-    .hilfe b { color: var(--primary-text-color); font-weight: 500; }
+    .values { margin-top: 6px; color: var(--secondary-text-color); font-size: 12px; line-height: 16px; }
+    .values summary { cursor: pointer; }
+    .hk-knopf { flex: none; align-self: center; width: 40px; height: 40px; margin: -9px -8px -9px auto; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--success-color, #43a047); cursor: pointer; display: inline-grid; place-items: center; font: inherit; vertical-align: middle; }
+    .hk-knopf ha-icon, h2 .hk-knopf ha-icon, h3 .hk-knopf ha-icon, h4 .hk-knopf ha-icon { --mdc-icon-size: 22px; color: var(--success-color, #43a047); }
+    .hk-knopf:hover, .hk-knopf:focus-visible { background: color-mix(in srgb, var(--success-color, #43a047) 18%, transparent); outline: none; }
+    .hk-kopf { display: flex; align-items: center; gap: 6px; }
+    .hk-text { margin: 6px 0 8px; border: 2px solid var(--success-color, #43a047); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, #fff)); font-weight: 400; text-align: left; }
+    .hk-text[hidden] { display: none; }
+    .hk-inhalt { padding: 8px 12px; font-size: 13px; line-height: 1.45; color: var(--primary-text-color); }
+    .hk-inhalt ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; } .hk-inhalt p { margin: 6px 0 0; } .hk-inhalt b { font-weight: 600; }
+    .hk-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; margin: 0; padding: 2px 12px; border: 0; border-radius: 0; background: var(--success-color, #43a047); color: #fff; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+    .hk-zu ha-icon { color: #fff; --mdc-icon-size: 16px; }
+    .hk-text p { margin: 8px 2px 0; line-height: 1.4; } .hk-text ul { margin: 0; padding-left: 18px; line-height: 1.4; } .hk-text li { margin-bottom: 5px; }
+    .trow { display: flex; align-items: center; gap: 6px; }
+    .trow .title { flex: 1 1 auto; min-width: 0; }
+    .trow > .hk-knopf { margin: -4px -8px -4px auto; }
+    .hk-text { margin: 0 0 10px; flex: none; }
     .tscroll { overflow-x: auto; container-type: inline-size; }
     @container (max-width: 380px) {
       .values th, .values td { padding-left: 8px; }
@@ -1305,6 +1316,34 @@
     + "ha-icon, ha-svg-icon, ha-state-icon, ha-icon-button, ha-button, mwc-button, ha-switch, ha-checkbox, ha-radio, ha-slider, ha-select";
   // ------------------------------------------------------------------ Ende „Markieren und kopieren“
 
+  // ----- Kleines Fragezeichen am Kopf der Karte (wie _hilfeK in den anderen peBs-Karten) -----
+  function pebsHilfeK(karte, key, titel, html) {
+    if (!karte._hkOffen) {
+      karte._hkOffen = new Set();
+      const wurzel = karte.shadowRoot;
+      if (wurzel && typeof wurzel.addEventListener === "function") wurzel.addEventListener("click", (ev) => {
+        const b = ev.target && ev.target.closest ? ev.target.closest("[data-hk]") : null;
+        if (!b) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const k = b.dataset.hk, auf = !karte._hkOffen.has(k);
+        if (auf) karte._hkOffen.add(k); else karte._hkOffen.delete(k);
+        wurzel.querySelectorAll(".hk-knopf").forEach((x) => {
+          if (x.dataset.hk !== k) return;
+          x.classList.toggle("an", auf);
+          x.setAttribute("aria-expanded", String(auf));
+          const i = x.querySelector("ha-icon");
+          if (i) i.setAttribute("icon", auf ? "mdi:help-circle" : "mdi:help-circle-outline");
+        });
+        wurzel.querySelectorAll(".hk-text").forEach((x) => { if (x.dataset.hkText === k) x.hidden = !auf; });
+      }, true);
+    }
+    const auf = karte._hkOffen.has(key);
+    const knopf = `<button type="button" class="hk-knopf${auf ? " an" : ""}" data-hk="${key}" aria-expanded="${auf}" aria-label="Erklärung: ${titel}" title="Erklärung: ${titel}"><ha-icon icon="${auf ? "mdi:help-circle" : "mdi:help-circle-outline"}"></ha-icon></button>`;
+    const text = `<div class="hk-text" data-hk-text="${key}"${auf ? "" : " hidden"}><div class="hk-inhalt">${html}</div><button type="button" class="hk-zu" data-hk="${key}"><ha-icon icon="mdi:chevron-up"></ha-icon>Zuklappen</button></div>`;
+    return { knopf, text };
+  }
+
   class HausverbrauchBalkenCard extends HTMLElement {
     constructor() {
       super();
@@ -2059,6 +2098,7 @@
             + "Der laufende Tag bzw. Monat zählt bis zur letzten vollen Stunde. Der Schalter „Temperatur“ blendet den Streifen aus.",
         );
       }
+      items.push("<b>Kleines Fragezeichen (neu in 1.8):</b> Diese Erklärung steht hinter dem kleinen grünen Fragezeichen rechts neben der Überschrift – Tippen öffnet sie, ein zweiter Tipp oder „Zuklappen“ schließt sie. Die Zeile „So liest du die Karte“ unten in der Karte gibt es nicht mehr.");
       items.push(
         "<b>Datenlücken:</b> Tage ohne Werte bleiben leer. Holen die Zähler danach alles auf einmal nach, wird das gleichmäßig auf die Lücke verteilt (schraffiert, „≈“). Einzelne Ausreißer werden gekürzt gezeichnet und tragen ihren Wert.",
         "<b>Antippen</b> einer Säule zeigt ihre Werte als Zettel zum Markieren und Kopieren; er bleibt stehen, bis du daneben tippst. Mit der Maus reicht Darüberfahren.",
@@ -2088,17 +2128,19 @@
         : "";
       const controls =
         toggle || chips || vjHtml || tempHtml ? `<div class="controls">${vjHtml}${tempHtml}${chips}${toggle}</div>` : "";
+      const hk = pebsHilfeK(this, "karte", "So liest du die Karte", this._helpHtml());
       this.shadowRoot.innerHTML = `
         <style>${STYLE}</style>
         <ha-card>
           <div class="head">
             <div class="titles">
-              ${cfg.title ? `<div class="title">${esc(cfg.title)}</div>` : ""}
+              <div class="trow">${cfg.title ? `<div class="title">${esc(cfg.title)}</div>` : ""}${hk.knopf}</div>
               <div class="sub"></div>
             </div>
             ${controls}
           </div>
           <div class="content">
+            ${hk.text}
             <div class="msg"></div>
             <div class="chart" hidden>
               <div class="plotwrap">
@@ -2122,7 +2164,6 @@
                 <span class="stamp"></span>
               </div>
               <details class="values"><summary>Werte</summary><div class="tscroll"><table><thead></thead><tbody></tbody></table></div></details>
-              <details class="hilfe"><summary>So liest du die Karte</summary>${this._helpHtml()}</details>
               <div class="live" aria-live="polite"></div>
             </div>
           </div>

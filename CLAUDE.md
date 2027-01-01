@@ -1,6 +1,6 @@
 # Hinweise für Claude
 
-## Was die Karte kann (Stand 1.7.1)
+## Was die Karte kann (Stand 1.8.0)
 
 - **Säulen:** Hausverbrauch je Tag (bis 2 Monate, „1 Monat“ = 30 Tage) bzw. je Monat (ab 3 Monaten) aus der
   Langzeitstatistik: Verbrauch = `plus` − `minus` (ohne Angabe aus den Energie-Einstellungen von HA, `energy/get_prefs`).
@@ -22,7 +22,7 @@
   gleichmäßig auf die Lücke verteilt (schraffiert, „≈“, `LOOKBACK` 62 Tage). Werte über dem Vierfachen des Medians
   (`OUTLIER`) bestimmen die Achse nicht und werden gekürzt mit ihrem Wert gezeichnet.
 - **„Werte“** (zugeklappte Tabelle; auf schmalen Karten engere Spalten, sonst waagerecht scrollbar) und **„So liest du
-  die Karte“** (zugeklappte Erklärung, ab 1.7.0).
+  die Karte“** (Erklärung, ab 1.7.0; seit 1.8.0 hinter dem kleinen Fragezeichen am Kopf).
 - **Markieren und Zettel** (`PebsMarkieren`): Text markierbar; Antippen einer Säule oder des Streifens zeigt den
   Tooltip-Text als Zettel zum Kopieren. **Position halten** (`PebsPosition`): siehe unten.
 - Aktualisiert sich kurz nach jedem 5-Minuten-Raster (20 s danach, dann sind die neuen Statistiken geschrieben).
@@ -79,6 +79,17 @@
   Inhalt zeigt (Lit zeichnet erst im nächsten Microtask – vorher rollte die Seite beim Tippen ganz nach oben); beim
   Tippen gelten zuerst Elemente mit `data-…`/`id`, dann erst Klassen. Gleich in allen peBs-Karten (seit 24.12.2026).
 - `PebsPosition` ab 1.7.2 (28.12.2026) wieder gleich wie in allen peBs-Karten (aus peBs Einkäufe): kennt „Weitere zeigen“-Knöpfe: Mit dem Attribut `data-pebs-weiter` am Knopf (bei Umschaltern nur zugeklappt) hält er fest, was über dem Knopf steht, und neue Zeilen wachsen nach unten.
+
+## Kleines Fragezeichen am Kopf (ab 1.8.0)
+
+- Regel des Nutzers für alle peBs-Karten (30./31.12.2026): Erklärungen nicht als Zeile in der Karte, sondern hinter einem
+  Fragezeichen. Die Karte steht mit anderen Karten in einem Tab und hat keine eigenen Einstellungen – deshalb keine Zeile
+  über der Karte (`PebsLeiste`), sondern ein kleines grünes Fragezeichen rechts neben der Überschrift (`.trow`).
+- `pebsHilfeK(karte, key, titel, html)` → `{ knopf, text }` (Funktion vor der Klasse, Stil `.hk-knopf`, `.hk-text`, `.hk-zu`,
+  wie `_hilfeK` in den anderen peBs-Karten): auf und zu ohne Neuzeichnen, offen bleibt über `karte._hkOffen`. Der Text steht
+  als Erstes in `.content` – also auch, wenn noch keine Daten da sind. „Werte“ bleibt in der Karte (Daten).
+- Geprüft am 1.1.2027 im Test-Browser (echtes Chrome, erfundene Statistik, 680 und 360 px): öffnen, schließen, bleibt nach
+  neuem Aufbau offen. Nicht geprüft: echtes Home Assistant.
 
 ## Veröffentlichung: Lizenz, Haftungsausschluss, keine echten Daten
 
